@@ -9,7 +9,7 @@ Status reflects the project conversation and has not been independently rechecke
 - [x] Record build metadata and SHA-256 hashes for the local generated files.
 - [ ] Obtain the original Home Assistant ESPHome project package/secret values outside Git if needed to reproduce the build.
 - [ ] Reproduce the build and document the baseline firmware revision and bench results.
-- [ ] Decide whether compiled binaries should be uploaded after credential review.
+- [x] Upload factory and OTA images to the private repository with the user's approval; keep the ELF and raw build log local.
 
 ## Phase 2 — Finish hardware and harness documentation
 
