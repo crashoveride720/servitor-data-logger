@@ -2,7 +2,7 @@
 
 Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware records, engineering notes, test status, and future development.
 
-> **Prototype status:** A working bench prototype is reported in the project conversation. Firmware source and its build configuration have not yet been imported because the source folder is not available in this Codex task. No firmware changes have been made here.
+> **Prototype status:** A working bench prototype is reported in the project conversation. The supplied ESPHome YAML baseline is now in `firmware/esphome/`; it references Home Assistant secrets that were not supplied. The compiled binaries remain local because the build log indicates password-based OTA and the images may contain credentials. The YAML was not modified.
 
 ## Current snapshot
 
@@ -20,8 +20,10 @@ Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware reco
 - [Power architecture](docs/POWER_ARCHITECTURE.md)
 - [Wiring and diagnostic interface](docs/WIRING_AND_DIAGNOSTIC.md)
 - [Bench test status](docs/BENCH_TESTING.md)
+- [Firmware artifact inventory](docs/FIRMWARE_ARTIFACTS.md)
 - [Roadmap](docs/ROADMAP.md)
-- `firmware/` — reserved for the existing firmware and build files; import pending source-folder access.
+- `firmware/esphome/data-logger.yaml` — imported ESPHome configuration baseline.
+- `firmware/esphome/README.md` — build context and secret handling notes.
 
 ## Evidence labels
 
@@ -37,7 +39,7 @@ The [mimir-breakout-board repository](https://github.com/crashoveride720/mimir-b
 
 ## Importing firmware
 
-The working firmware should be copied into `firmware/` with its current project structure, source, build configuration, and assets intact. Record the original revision and build environment before making changes. Initial import is a baseline; refactoring is out of scope.
+The supplied YAML is preserved at `firmware/esphome/data-logger.yaml`. The corresponding `secrets.yaml` and original ESPHome folder were not supplied. Compiled artifact filenames and SHA-256 hashes are recorded in `docs/FIRMWARE_ARTIFACTS.md`; the binaries are not in Git.
 
 ## License
 
