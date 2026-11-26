@@ -23,13 +23,13 @@ The log reports warnings for GPIO19/GPIO20 use alongside USB-Serial-JTAG and for
 
 The factory and OTA images were uploaded to [`firmware/artifacts/`](../firmware/artifacts/) after the user approved including them in the private repository. The ELF, MD5 sidecar, and raw build log remain local. SHA-256 values identify the exact files:
 
-| File | Bytes | SHA-256 |
-|---|---:|---|
-| `data-logger-firmware.elf` | 20,345,468 | `ec1b7e872dbc0e6674c3a24c262a4cc6b72b972b5e8693df7a04359477678ab1` |
-| `data-logger-firmware.factory.bin` | 1,065,120 | `cdb140c4a40b073605493cffcc3369df9de495f395e0d8a29dad49b564cb54c0` |
-| `data-logger-firmware.factory.bin.md5` | 67 | `fc17f1cd21bdac6567e464a977f620c788055aec0ed682aab5bb215514fa2870` |
-| `data-logger-firmware.ota.bin` | 999,584 | `f3d26dbc3e665cdaa287e9bcc3492bb925984a51385d998c19681cb9bd5b0941` |
-| `data-logger-install.txt` | 23,098 | `dbe7acfa871c8a1fd98f092d4410eea961c1bd129704abcaea42a42d535da27c` |
+| File | Bytes | SHA-256 | Status |
+|---|---:|---|---|
+| `data-logger-firmware.elf` | 20,345,468 | `ec1b7e872dbc0e6674c3a24c262a4cc6b72b972b5e8693df7a04359477678ab1` | Local only |
+| [`data-logger-firmware.factory.bin`](../firmware/artifacts/data-logger-firmware.factory.bin) | 1,065,120 | `cdb140c4a40b073605493cffcc3369df9de495f395e0d8a29dad49b564cb54c0` | Uploaded |
+| `data-logger-firmware.factory.bin.md5` | 67 | `fc17f1cd21bdac6567e464a977f620c788055aec0ed682aab5bb215514fa2870` | Local only |
+| [`data-logger-firmware.ota.bin`](../firmware/artifacts/data-logger-firmware.ota.bin) | 999,584 | `f3d26dbc3e665cdaa287e9bcc3492bb925984a51385d998c19681cb9bd5b0941` | Uploaded |
+| `data-logger-install.txt` | 23,098 | `dbe7acfa871c8a1fd98f092d4410eea961c1bd129704abcaea42a42d535da27c` | Local only |
 
 ## Credential handling
 
