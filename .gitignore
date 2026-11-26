@@ -1,0 +1,12 @@
+# Home Assistant / ESPHome secrets
+**/secrets.yaml
+**/secrets.yaml.*
+
+# ESPHome-generated build output and caches
+**/.esphome/
+**/build/
+**/.venv/
+
+# Local editor and OS files
+.DS_Store
+Thumbs.db
