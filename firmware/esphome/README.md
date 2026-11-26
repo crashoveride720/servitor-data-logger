@@ -1,0 +1,22 @@
+# ESPHome firmware baseline
+
+`data-logger.yaml` is copied unchanged from the user-provided ESPHome Builder export. It is the source configuration supplied for this import.
+
+## Build context from the supplied install log
+
+- ESPHome: 2026.11.1
+- App version: 2026.11.1
+- Target: ESP32-S3, `esp32-s3-devkitc-1`
+- Framework: ESP-IDF 5.5.6
+- Minimum ESPHome version declared by the YAML: 2026.4.0
+- External component: `vinodhalaharvi/esphome-sd-spi`, ref `v0.1.1`
+
+The YAML imports secret references. The corresponding `secrets.yaml` was not supplied and is intentionally not included. Do not replace secret references with actual values.
+
+The configuration routes syslog to a private LAN address and enables OTA/web access. Review those settings before granting repository access or making the repository public. No credentials were included in the YAML export.
+
+## Recorded build warnings
+
+The supplied ESPHome log reports GPIO19 and GPIO20 conflict with the USB-Serial-JTAG interface, and recommends replacing the OTA password with encryption. These are recorded as observations only; the baseline YAML was not modified.
+
+See [firmware artifact inventory](../../docs/FIRMWARE_ARTIFACTS.md) for local build-file names and checksums.
