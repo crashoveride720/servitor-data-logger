@@ -4,11 +4,12 @@ Status reflects the project conversation and has not been independently rechecke
 
 ## Phase 1 — Preserve and import current baseline
 
-- [ ] Locate the existing firmware project folder.
-- [ ] Inventory source, build configuration, dependencies, assets, and current working-tree changes.
-- [ ] Preserve the firmware as-is and identify its current revision/build environment.
-- [ ] Import the existing project into `firmware/` without refactoring.
-- [ ] Record a known-good baseline and reproduce the reported bench behavior.
+- [x] Locate the supplied ESPHome YAML export and inspect the available build artifacts.
+- [x] Import `firmware/esphome/data-logger.yaml` unchanged; no refactoring was performed.
+- [x] Record build metadata and SHA-256 hashes for the local generated files.
+- [ ] Obtain the original Home Assistant ESPHome project package/secret values outside Git if needed to reproduce the build.
+- [ ] Reproduce the build and document the baseline firmware revision and bench results.
+- [ ] Decide whether compiled binaries should be uploaded after credential review.
 
 ## Phase 2 — Finish hardware and harness documentation
 
