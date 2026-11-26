@@ -19,4 +19,6 @@ The configuration routes syslog to a private LAN address and enables OTA/web acc
 
 The supplied ESPHome log reports GPIO19 and GPIO20 conflict with the USB-Serial-JTAG interface, and recommends replacing the OTA password with encryption. These are recorded as observations only; the baseline YAML was not modified.
 
-See [firmware artifact inventory](../../docs/FIRMWARE_ARTIFACTS.md) for local build-file names and checksums.
+The factory and OTA binaries are stored in `../artifacts/` as approved for this private repository. They may contain credentials from Home Assistant secrets. Keep the repository private and rotate those credentials before any public release.
+
+See [firmware artifact inventory](../../docs/FIRMWARE_ARTIFACTS.md) for build-file names and checksums.
