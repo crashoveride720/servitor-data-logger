@@ -11,7 +11,7 @@
 - Minimum ESPHome version declared by the YAML: 2026.4.0
 - External component: `vinodhalaharvi/esphome-sd-spi`, ref `v0.1.1`
 
-The YAML imports secret references. The corresponding `secrets.yaml` was not supplied and is intentionally not included. Do not replace secret references with actual values.
+The YAML imports secret references. The corresponding `secrets.yaml` was not supplied and is intentionally not included. Use [`secrets.yaml.example`](secrets.yaml.example) to see the required key names; create your own local `secrets.yaml`, replace every placeholder, and do not commit it. The repository `.gitignore` excludes that file.
 
 The configuration routes syslog to a private LAN address and enables OTA/web access. Review those settings before granting repository access or making the repository public. No credentials were included in the YAML export.
 
