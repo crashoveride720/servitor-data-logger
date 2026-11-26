@@ -21,6 +21,7 @@ Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware reco
 - [Wiring and diagnostic interface](docs/WIRING_AND_DIAGNOSTIC.md)
 - [Bench test status](docs/BENCH_TESTING.md)
 - [Firmware artifact inventory](docs/FIRMWARE_ARTIFACTS.md)
+- [Factory and OTA binaries](firmware/artifacts/)
 - [Roadmap](docs/ROADMAP.md)
 - `firmware/esphome/data-logger.yaml` — imported ESPHome configuration baseline.
 - `firmware/esphome/README.md` — build context and secret handling notes.
