@@ -19,9 +19,9 @@ From `data-logger-install.txt` in the supplied artifact bundle:
 
 The log reports warnings for GPIO19/GPIO20 use alongside USB-Serial-JTAG and for password-based OTA. The YAML remains unchanged so this is a preserved baseline.
 
-## Local compiled artifacts (not uploaded)
+## Compiled artifacts
 
-These files were present in the local artifact folder. SHA-256 values below identify the exact files without storing the binaries in Git:
+The factory and OTA images were uploaded to [`firmware/artifacts/`](../firmware/artifacts/) after the user approved including them in the private repository. The ELF, MD5 sidecar, and raw build log remain local. SHA-256 values identify the exact files:
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
@@ -31,6 +31,6 @@ These files were present in the local artifact folder. SHA-256 values below iden
 | `data-logger-firmware.ota.bin` | 999,584 | `f3d26dbc3e665cdaa287e9bcc3492bb925984a51385d998c19681cb9bd5b0941` |
 | `data-logger-install.txt` | 23,098 | `dbe7acfa871c8a1fd98f092d4410eea961c1bd129704abcaea42a42d535da27c` |
 
-## Binary handling
+## Credential handling
 
-The build log confirms password-based OTA is configured, and the YAML uses secret references for Wi-Fi, API encryption, OTA, and web authentication. The compiled images may contain those credential values. The binaries are therefore not uploaded in this initial source import. The current private repository contains the YAML with `!secret` references only; it does not contain a `secrets.yaml`.
+The build log confirms password-based OTA is configured, and the YAML uses secret references for Wi-Fi, API encryption, OTA, and web authentication. The user approved uploading the factory and OTA binaries to this private repository with awareness that compiled images may contain those credential values. No secret values or `secrets.yaml` were added as text files. Keep the repository private; rotate embedded credentials before making the repository public or sharing the images beyond trusted collaborators.
