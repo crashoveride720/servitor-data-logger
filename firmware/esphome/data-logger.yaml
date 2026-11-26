@@ -1,0 +1,512 @@
+esphome:
+  name: data-logger
+  friendly_name: Data Logger
+  min_version: 2026.4.0
+  name_add_mac_suffix: false
+
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            id(can_rx_frames).publish_state(0);
+
+# ============================================================
+# ESP32 HARDWARE
+# ============================================================
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    advanced:
+      include_builtin_idf_components: ["fatfs"]
+      disable_vfs_support_termios: false
+      disable_vfs_support_select: false
+      disable_vfs_support_dir: false
+    sdkconfig_options:
+      CONFIG_FATFS_LFN_HEAP: "y"
+      CONFIG_FATFS_MAX_LFN: "255"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+# ============================================================
+# EXTERNAL COMPONENTS
+# ============================================================
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/vinodhalaharvi/esphome-sd-spi
+      ref: v0.1.1
+    components: [sd_spi_card]
+
+# ============================================================
+# SD CARD
+# ============================================================
+
+sd_spi_card:
+  id: sd
+  clk_pin: GPIO13
+  mosi_pin: GPIO12
+  miso_pin: GPIO14
+  cs_pin: GPIO11
+  mount_point: "/sdcard"
+  format_if_mount_failed: false
+  frequency_khz: 4000
+  queue_depth: 16
+
+  total_space:
+    name: "SD Total Space"
+
+  used_space:
+    name: "SD Used Space"
+
+  free_space:
+    name: "SD Free Space"
+
+# ============================================================
+# LOGGING
+# ============================================================
+
+logger:
+  level: DEBUG
+  logs:
+    sd_spi_card: DEBUG
+
+debug:
+  update_interval: 30s
+
+# ============================================================
+# HOME ASSISTANT API
+# ============================================================
+
+api:
+  encryption:
+    key: !secret data_logger__api_key
+
+# ============================================================
+# OTA
+# ============================================================
+
+ota:
+  - platform: esphome
+    password: !secret data_logger__ota_password
+    allow_partition_access: true
+
+  - platform: web_server
+
+# ============================================================
+# WIFI
+# ============================================================
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+# ============================================================
+# CENTRAL LOGGING
+# ============================================================
+
+udp:
+  id: syslog_udp
+  addresses:
+    - 192.168.0.67
+
+time:
+  - platform: sntp
+    id: syslog_time
+
+syslog:
+  udp_id: syslog_udp
+  time_id: syslog_time
+  port: 514
+  level: DEBUG
+  strip: true
+
+# ============================================================
+# SENSORS
+# ============================================================
+
+sensor:
+
+  # SYSTEM
+
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    id: sensor_internal_temperature
+    device_class: temperature
+    unit_of_measurement: °C
+    icon: "mdi:coolant-temperature"
+    web_server:
+      sorting_group_id: logger_group_system
+      sorting_weight: 10
+
+  - platform: uptime
+    name: "Uptime"
+    id: sensor_uptime
+    type: seconds
+    update_interval: 30s
+    web_server:
+      sorting_group_id: logger_group_system
+      sorting_weight: 20
+
+  - platform: debug
+    cpu_frequency:
+      name: "CPU Frequency"
+      web_server:
+        sorting_group_id: logger_group_system
+        sorting_weight: 30
+
+  - platform: debug
+    loop_time:
+      name: "Loop Time"
+      web_server:
+        sorting_group_id: logger_group_system
+        sorting_weight: 40
+
+  # MEMORY
+
+  - platform: debug
+    free:
+      name: "Heap Free"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 10
+
+  - platform: debug
+    block:
+      name: "Heap Largest Free Block"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 20
+
+  - platform: debug
+    min_free:
+      name: "Heap Minimum Free"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 30
+
+  - platform: debug
+    fragmentation:
+      name: "Heap Fragmentation"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 40
+
+  - platform: debug
+    psram:
+      name: "PSRAM Free"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 50
+
+  # NETWORK
+
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    id: sensor_wifi_signal
+    update_interval: 30s
+    device_class: signal_strength
+    unit_of_measurement: dBm
+    web_server:
+      sorting_group_id: logger_group_network
+      sorting_weight: 10
+
+  # CAN BUS
+
+  - platform: template
+    name: "CAN Received Frames"
+    id: can_rx_frames
+    icon: mdi:car-connected
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    lambda: return 0;
+    update_interval: never
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 10
+
+  # SD CARD DIAGNOSTICS
+
+  - platform: template
+    name: "SD Dropped Writes"
+    id: sd_dropped_writes
+    lambda: |-
+      return id(sd)->get_dropped_writes();
+    update_interval: 30s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 90
+
+  - platform: template
+    name: "SD Test File Size"
+    id: sd_test_file_size
+    lambda: |-
+      return (float) id(sd)->file_size("test.txt");
+    update_interval: 30s
+    accuracy_decimals: 0
+    unit_of_measurement: "B"
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 100
+
+# ============================================================
+# TEXT SENSORS
+# ============================================================
+
+text_sensor:
+
+  # NETWORK INFORMATION
+
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 20
+
+    ssid:
+      name: "WiFi SSID"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 30
+
+    bssid:
+      name: "WiFi BSSID"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 40
+
+    mac_address:
+      name: "WiFi MAC Address"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 50
+
+    dns_address:
+      name: "DNS Address"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 60
+
+    power_save_mode:
+      name: "WiFi Power Save Mode"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 70
+
+  # FIRMWARE
+
+  - platform: version
+    name: "ESPHome Version"
+    hide_timestamp: true
+    hide_hash: true
+    web_server:
+      sorting_group_id: logger_group_firmware
+      sorting_weight: 10
+
+  # ESP32 DEBUG INFORMATION
+
+  - platform: debug
+    device:
+      name: "Device Information"
+      web_server:
+        sorting_group_id: logger_group_firmware
+        sorting_weight: 20
+
+    reset_reason:
+      name: "Reset Reason"
+      web_server:
+        sorting_group_id: logger_group_firmware
+        sorting_weight: 30
+
+# ============================================================
+# NODE STATUS
+# ============================================================
+
+binary_sensor:
+
+  - platform: status
+    name: "Data Logger Status"
+    web_server:
+      sorting_group_id: logger_group_system
+      sorting_weight: 50
+
+  # SD CARD STATUS
+
+  - platform: template
+    name: "SD Card Mounted"
+    id: sd_card_mounted
+    lambda: |-
+      return id(sd)->is_mounted();
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 110
+
+# ============================================================
+# CONTROLS
+# ============================================================
+
+light:
+  - platform: esp32_rmt_led_strip
+    name: "Board Identification LED"
+    id: board_identification_led
+    pin: GPIO48
+    num_leds: 1
+    chipset: ws2812
+    channel_colors: GRB
+    color_correct: [50%, 0%, 50%]
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    web_server:
+      sorting_group_id: logger_group_hardware
+      sorting_weight: 10
+
+button:
+
+  - platform: restart
+    name: "Restart Data Logger"
+    icon: "mdi:restart"
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 10
+
+  # CAN TRANSMIT TEST
+
+  - platform: template
+    name: "CAN Test Packet"
+    icon: mdi:car-connected
+    on_press:
+      - logger.log:
+          format: "CAN TEST: Sending ID 0x123, DATA DE AD BE EF"
+          level: INFO
+      - canbus.send:
+          canbus_id: datalogger_can
+          can_id: 0x123
+          data: [0xDE, 0xAD, 0xBE, 0xEF]
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 20
+
+  # SD CARD WRITE TEST
+
+  - platform: template
+    name: "SD Card Write Test"
+    icon: mdi:content-save
+    on_press:
+      - if:
+          condition:
+            lambda: return id(sd)->is_mounted();
+          then:
+            - logger.log:
+                format: "SD TEST: Queueing test.txt write"
+                level: INFO
+            - sd_spi_card.write_file:
+                id: sd
+                path: "test.txt"
+                data: "Data Logger SD card test successful.\n"
+          else:
+            - logger.log:
+                format: "SD TEST FAILED: Card is not mounted"
+                level: ERROR
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 20
+
+  # SD CARD UNMOUNT
+
+  - platform: template
+    name: "SD Card Unmount"
+    icon: mdi:eject
+    on_press:
+      - sd_spi_card.unmount:
+          id: sd
+      - logger.log:
+          format: "SD card unmount requested"
+          level: INFO
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 30
+
+# ============================================================
+# WEB SERVER
+# ============================================================
+
+web_server:
+  port: 81
+  version: 3
+
+  auth:
+    username: !secret web_server_user
+    password: !secret web_server_pass
+    type: digest
+
+  sorting_groups:
+
+    - id: logger_group_system
+      name: "🧠 SYSTEM"
+      sorting_weight: 10
+
+    - id: logger_group_memory
+      name: "💾 MEMORY"
+      sorting_weight: 20
+
+    - id: logger_group_network
+      name: "📡 NETWORK"
+      sorting_weight: 30
+
+    - id: logger_group_hardware
+      name: "🔧 HARDWARE"
+      sorting_weight: 40
+
+    - id: logger_group_controls
+      name: "🛠️ CONTROLS"
+      sorting_weight: 50
+
+    - id: logger_group_firmware
+      name: "📋 FIRMWARE / DEBUG"
+      sorting_weight: 60
+
+    - id: logger_group_can
+      name: "🚗 CAN BUS"
+      sorting_weight: 70
+
+# ============================================================
+# SAFE MODE
+# ============================================================
+
+safe_mode:
+  disabled: false
+
+# ============================================================
+# CAN BUS
+# ============================================================
+
+canbus:
+  - platform: esp32_can
+    id: datalogger_can
+    tx_pin: GPIO20
+    rx_pin: GPIO19
+    can_id: 0x123
+    bit_rate: 500kbps
+    mode: NO_ACK
+
+    on_frame:
+      - can_id: 0x123
+        then:
+          - lambda: |-
+              id(can_rx_frames).publish_state(
+                id(can_rx_frames).state + 1
+              );
+
+              ESP_LOGI("CAN", "Received frame: ID=0x%lX, length=%d",
+                       (unsigned long) can_id, x.size());
