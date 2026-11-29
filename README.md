@@ -2,13 +2,14 @@
 
 Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware records, engineering notes, test status, and future development.
 
-> **Prototype status:** A working bench prototype is reported in the project conversation. The supplied ESPHome YAML baseline is now in `firmware/esphome/`; it references Home Assistant secrets that were not supplied. The compiled binaries remain local because the build log indicates password-based OTA and the images may contain credentials. The YAML was not modified.
+> **Prototype status:** The Data Logger has now passed a documented bench CAN receive-and-microSD recording test using synthetic traffic. The supplied ESPHome YAML baseline is in `firmware/esphome/`; it references Home Assistant secrets that were not supplied. Compiled binaries remain local because the build log indicates password-based OTA and the images may contain credentials. The YAML was not modified.
 
 ## Current snapshot
 
 - **Controller:** UIICPAL ESP32-S3 N16R8 development board (16 MB flash, 8 MB PSRAM, dual USB-C), as recorded in the Servitor carrier-board project.
 - **Carrier:** Servitor/Mimir ESP32-S3 carrier board, integrating CAN transceiver support, a removable SPI microSD module, GPIO screw terminals, and dedicated power input terminals.
-- **Reported bench behavior:** firmware runs, records to microSD, CAN was tested, and the dashboard was operational. Test setup, measurements, and firmware revision still need to be recorded.
+- **Verified bench behavior:** On 2026-11-28, the logger received synthetic standard CAN frames at 500 kbps and stored them in a CSV on microSD. The read-back file contained 132 records, including two complete 50-frame changing-payload sequences. Details and limitations are in [Bench Test Status](docs/BENCH_TESTING.md).
+- **Historian:** A separate Historian CAN transmit test reports error-passive and BUS OFF. That fault remains under investigation and is not evidence of a Data Logger receive-path failure.
 - **Mechanical fit:** 92 × 58 mm enclosure reported; board mounts on ABS standoffs. Fit and dimensions need confirmation against the final assembly.
 - **Bike connection:** 6-pin Yamaha diagnostic harness is planned/in progress. Pinout and electrical characteristics are **unverified**.
 
