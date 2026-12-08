@@ -32,7 +32,7 @@ bool R7Offload::start(uint32_t seen, uint32_t queued, uint32_t dropped, bool inc
   }
   frames_seen_ = seen; frames_queued_ = queued; dropped_ = dropped;
   capture_incomplete_ = incomplete; counters_valid_ = counters_valid;
-  BaseType_t ok = xTaskCreate(&R7Offload::task_entry, "r7_offload", 8192, this, tskIDLE_PRIORITY + 2, nullptr);
+  BaseType_t ok = xTaskCreate(&R7Offload::task_entry, "r7_offload", 10240, this, tskIDLE_PRIORITY + 2, nullptr);
   if (ok != pdPASS) {
     busy_ = false;
     ESP_LOGE(TAG, "Could not create offload worker; retaining ride");
@@ -137,10 +137,19 @@ void R7Offload::run_() {
   if (upload_ok) esp_http_client_fetch_headers(client);
   int status = esp_http_client_get_status_code(client);
   char response[1024] = {};
-  int got = (upload_ok && status == 200) ? esp_http_client_read(client, response, sizeof(response)-1) : -1;
+  size_t response_len = 0;
+  bool response_ok = upload_ok && status == 200;
+  while (response_ok && response_len < sizeof(response) - 1) {
+    int got = esp_http_client_read(client, response + response_len,
+                                   sizeof(response) - 1 - response_len);
+    if (got == 0) break;
+    if (got < 0) { response_ok = false; break; }
+    response_len += static_cast<size_t>(got);
+  }
+  response[response_len] = '\\0';
   esp_http_client_close(client); esp_http_client_cleanup(client);
   bool receipt_ok = false;
-  if (got > 0) {
+  if (response_ok && response_len > 0) {
     cJSON *root = cJSON_Parse(response);
     if (root) {
       cJSON *committed = cJSON_GetObjectItemCaseSensitive(root, "committed");
