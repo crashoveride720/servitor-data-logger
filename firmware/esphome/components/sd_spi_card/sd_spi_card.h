@@ -74,7 +74,10 @@ class SDSPICard : public Component {
   void unmount();
 
   bool is_mounted() const { return this->mounted_; }
-  uint32_t get_dropped_writes() const { return this->dropped_; }
+  uint32_t get_dropped_writes() const { return this->dropped_.load(); }
+  uint32_t get_successful_writes() const { return this->successful_writes_.load(); }
+  uint32_t get_failed_writes() const { return this->failed_writes_.load(); }
+  uint32_t get_queue_high_water() const { return this->queue_high_water_.load(); }
 
   uint32_t pending_writes() const { return this->pending_writes_.load(); }
   FILE *open_read_file(const std::string &path);
@@ -111,7 +114,10 @@ class SDSPICard : public Component {
   uint8_t queue_depth_{16};
 
   bool mounted_{false};
-  uint32_t dropped_{0};
+  std::atomic<uint32_t> dropped_{0};
+  std::atomic<uint32_t> successful_writes_{0};
+  std::atomic<uint32_t> failed_writes_{0};
+  std::atomic<uint32_t> queue_high_water_{0};
   std::atomic<uint32_t> pending_writes_{0};
   uint32_t last_space_update_{0};
 
