@@ -874,8 +874,8 @@ canbus:
                   "%02X", x[i]
                 );
               }
-              line[pos++] = '\\n';
-              line[pos] = '\\0';
+              line[pos++] = '\n';
+              line[pos] = '\0';
 
               if (!id(sd)->write("can_test.csv", line, pos)) {
                 id(ride_capture_incomplete) = true;
