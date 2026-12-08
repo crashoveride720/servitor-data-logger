@@ -27,6 +27,8 @@ Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware reco
 - [Firmware build notes](docs/FIRMWARE_ARTIFACTS.md)
 - [Roadmap](docs/ROADMAP.md)
 - `firmware/esphome/data-logger.yaml` — ESPHome configuration.
+- [Dark Logger S3-PRO evaluation proposal](docs/DARK_LOGGER_PROPOSAL.md) — proposed pinout, manufacturer pinout image, rationale, and ESPHome Builder configuration.
+- `firmware/esphome/data-logger-s3pro-proposed.yaml` — separate, unvalidated S3-PRO proposal; does not replace the tested baseline.
 - `firmware/esphome/components/` — custom SD-card and offload components.
 - `firmware/esphome/README.md` — build context and secret handling notes.
 
