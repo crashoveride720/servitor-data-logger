@@ -43,8 +43,6 @@ external_components:
       url: https://github.com/crashoveride720/servitor-data-logger.git
       ref: esp32-s3-offload-fix
       path: firmware/esphome/components
-      username: !secret github_username
-      password: !secret github_token
     components: [sd_spi_card]
     refresh: 0s
 
