@@ -24,6 +24,15 @@ Potential trade-off: the S3-PRO pinout does not show a connector for an external
 
 ## Manufacturer pinout image
 
+## PCBWay carrier-board renders
+
+These are the front and back renders supplied for the Dark Logger carrier PCB order.
+
+| Front / component side | Back / copper side |
+|---|---|
+| ![Dark Logger carrier board front](images/dark-logger-front.webp) | ![Dark Logger carrier board back](images/dark-logger-back.webp) |
+
+
 The image below is from the Edgehax S3-PRO manufacturer's repository.
 
 ![Edgehax S3-PRO ESP32-S3-WROOM-1 N16R8 pinout](https://github.com/user-attachments/assets/9fbb3464-56e4-4e95-9346-ab31ce7b7f7e)
