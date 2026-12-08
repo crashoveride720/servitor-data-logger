@@ -532,7 +532,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: return !id(recording_active) && !id(ride_offloader).is_busy() && id(sd)->is_mounted() && id(sd)->file_size("can_test.csv") > 0;
+            lambda: return !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted() && id(sd)->file_size("can_test.csv") > 0;
           then:
             - logger.log:
                 format: "MANUAL CLEANUP: Deleting pending can_test.csv from SD card"
@@ -611,7 +611,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: return !id(recording_active) && !id(ride_offloader).is_busy();
+            lambda: return !id(recording_active) && !id(ride_offloader)->is_busy();
           then:
             - sd_spi_card.unmount:
                 id: sd
@@ -704,7 +704,7 @@ script:
       - if:
           condition:
             and:
-              - lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader).is_busy();
+              - lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
               - wifi.connected:
           then:
             # Give queued SD writes time to settle. The component drains the
