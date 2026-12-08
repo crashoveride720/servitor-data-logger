@@ -5,6 +5,7 @@
 #include "mbedtls/sha256.h"
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <new>
 #include <inttypes.h>
 
