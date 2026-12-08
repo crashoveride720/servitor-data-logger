@@ -26,9 +26,9 @@ Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware reco
 - [Bench test status and findings](docs/BENCH_TESTING.md)
 - [Firmware build notes](docs/FIRMWARE_ARTIFACTS.md)
 - [Roadmap](docs/ROADMAP.md)
-- firmware/esphome/data-logger.yaml — ESPHome configuration.
-- firmware/esphome/components/ — custom SD-card and offload components.
-- firmware/esphome/README.md — build context and secret handling notes.
+- `firmware/esphome/data-logger.yaml` — ESPHome configuration.
+- `firmware/esphome/components/` — custom SD-card and offload components.
+- `firmware/esphome/README.md` — build context and secret handling notes.
 
 ## Evidence labels
 
@@ -44,7 +44,7 @@ The [mimir-breakout-board repository](https://github.com/crashoveride720/mimir-b
 
 ## Importing firmware
 
-The supplied YAML is preserved at firmware/esphome/data-logger.yaml. The corresponding local secrets.yaml and original ESPHome folder were not supplied. Compiled firmware artifacts are intentionally excluded from Git; build them through ESPHome Builder when needed.
+The supplied YAML is preserved at `firmware/esphome/data-logger.yaml`. The corresponding local `secrets.yaml` and original ESPHome folder were not supplied. Compiled firmware artifacts are intentionally excluded from Git; build them through ESPHome Builder when needed.
 
 ## License
 
