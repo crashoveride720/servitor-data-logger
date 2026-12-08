@@ -877,7 +877,7 @@ canbus:
               line[pos++] = '\n';
               line[pos] = '\0';
 
-              if (!id(sd)->write("can_test.csv", line, pos)) {
+              if (!id(sd)->append_file("can_test.csv", std::string(line, pos))) {
                 id(ride_capture_incomplete) = true;
                 ESP_LOGE("CAN", "SD queue rejected CAN frame");
               } else {
