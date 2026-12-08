@@ -146,7 +146,7 @@ void R7Offload::run_() {
     if (got < 0) { response_ok = false; break; }
     response_len += static_cast<size_t>(got);
   }
-  response[response_len] = '\\0';
+  response[response_len] = '\0';
   esp_http_client_close(client); esp_http_client_cleanup(client);
   bool receipt_ok = false;
   if (response_ok && response_len > 0) {
