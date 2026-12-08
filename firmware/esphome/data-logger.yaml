@@ -517,6 +517,49 @@ button:
       sorting_group_id: logger_group_controls
       sorting_weight: 10
 
+  # Remote equivalent of the physical recording button.
+  - platform: template
+    name: "Remote Recording Toggle"
+    icon: mdi:record-rec
+    on_press:
+      - if:
+          condition:
+            lambda: return !id(sd)->is_mounted();
+          then:
+            - logger.log:
+                level: ERROR
+                format: "REMOTE RECORDING: Cannot start; SD card unavailable"
+          else:
+            - lambda: |-
+                if (!id(recording_active)) {
+                  if (id(sd)->file_size("can_test.csv") > 0) {
+                    ESP_LOGW("LOGGER", "REMOTE RECORDING BLOCKED: pending ride must be offloaded before a new recording");
+                    return;
+                  }
+                  id(ride_frames_seen) = 0;
+                  id(ride_frames_queued) = 0;
+                  id(ride_capture_incomplete) = false;
+                  id(ride_capture_counters_valid) = true;
+                  id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                  id(can_frame_seen_this_ride) = false;
+                  id(last_can_frame_ms) = 0;
+                  id(recording_active) = true;
+                  ESP_LOGI("LOGGER", "REMOTE RECORDING STARTED");
+                } else {
+                  id(recording_active) = false;
+                  id(offload_after_stop) = true;
+                  ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED; offload queued");
+                }
+      - if:
+          condition:
+            lambda: return id(offload_after_stop);
+          then:
+            - lambda: id(offload_after_stop) = false;
+            - script.execute: offload_ride
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 12
+
   - platform: template
     name: "Offload Ride Now"
     icon: mdi:cloud-upload
@@ -594,7 +637,7 @@ button:
             - sd_spi_card.write_file:
                 id: sd
                 path: "test.txt"
-                data: "Data Logger SD card test successful.\n"
+                data: "Data Logger SD card test successful.\\n"
           else:
             - logger.log:
                 format: "SD TEST FAILED: Card is not mounted"
@@ -826,3 +869,17 @@ canbus:
               );
 
               for (size_t i = 0; i < x.size(); i++) {
+                pos += snprintf(
+                  line + pos, sizeof(line) - pos,
+                  "%02X", x[i]
+                );
+              }
+              line[pos++] = '\\n';
+              line[pos] = '\\0';
+
+              if (!id(sd)->write("can_test.csv", line, pos)) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD queue rejected CAN frame");
+              } else {
+                id(ride_frames_queued)++;
+              }
