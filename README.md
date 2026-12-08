@@ -1,48 +1,36 @@
-# Servitor Data Logger
+# Firmware Artifact Inventory
 
-Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware records, engineering notes, test status, and future development.
+## Source available
 
-> **Prototype status:** The Data Logger has now passed a documented bench CAN receive-and-microSD recording test using synthetic traffic. The supplied ESPHome YAML baseline is in `firmware/esphome/`; it references Home Assistant secrets that were not supplied. Compiled binaries remain local because the build log indicates password-based OTA and the images may contain credentials. The YAML was not modified.
+The ESPHome configuration is committed at [`firmware/esphome/data-logger.yaml`](../firmware/esphome/data-logger.yaml). It was copied from the user-provided ESPHome Builder export without editing. The source folder initially supplied alongside the build artifacts contained no YAML or Git repository.
 
-## Current snapshot
+The separate `secrets.yaml` referenced by the configuration was not supplied and is not committed.
 
-- **Controller:** UIICPAL ESP32-S3 N16R8 development board (16 MB flash, 8 MB PSRAM, dual USB-C), as recorded in the Servitor carrier-board project.
-- **Carrier:** Servitor/Mimir ESP32-S3 carrier board, integrating CAN transceiver support, a removable SPI microSD module, GPIO screw terminals, and dedicated power input terminals.
-- **Verified bench behavior:** On 2026-11-28, the logger received synthetic standard CAN frames at 500 kbps and stored them in a CSV on microSD. The read-back file contained 132 records, including two complete 50-frame changing-payload sequences. Details and limitations are in [Bench Test Status](docs/BENCH_TESTING.md).
-- **Historian:** A separate Historian CAN transmit test reports error-passive and BUS OFF. That fault remains under investigation and is not evidence of a Data Logger receive-path failure.
-- **Mechanical fit:** 92 × 58 mm enclosure reported; board mounts on ABS standoffs. Fit and dimensions need confirmation against the final assembly.
-- **Bike connection:** 6-pin Yamaha diagnostic harness is planned/in progress. Pinout and electrical characteristics are **unverified**.
+## Build context
 
-## Repository map
+From `data-logger-install.txt` in the supplied artifact bundle:
 
-- [Project overview](docs/PROJECT_OVERVIEW.md)
-- [Hardware specification](docs/HARDWARE_SPECIFICATION.md)
-- [Bill of materials](docs/BOM.md)
-- [Power architecture](docs/POWER_ARCHITECTURE.md)
-- [Wiring and diagnostic interface](docs/WIRING_AND_DIAGNOSTIC.md)
-- [Bench test status](docs/BENCH_TESTING.md)
-- [Firmware artifact inventory](docs/FIRMWARE_ARTIFACTS.md)
-- [Factory and OTA binaries](firmware/artifacts/)
-- [Roadmap](docs/ROADMAP.md)
-- `firmware/esphome/data-logger.yaml` — imported ESPHome configuration baseline.
-- `firmware/esphome/README.md` — build context and secret handling notes.
+- ESPHome 2026.11.1
+- App version 2026.11.1
+- Target `esp32s3`
+- ESP-IDF 5.5.6
+- ESPHome config path in Home Assistant: `/config/esphome/data-logger.yaml`
+- External component `https://github.com/vinodhalaharvi/esphome-sd-spi`, ref `v0.1.1`
 
-## Evidence labels
+The log reports warnings for GPIO19/GPIO20 use alongside USB-Serial-JTAG and for password-based OTA. The YAML remains unchanged so this is a preserved baseline.
 
-- **Recorded** means described in the project conversation or an existing project document.
-- **Verified** means confirmed against the physical build, source, measurement, or test record.
-- **Unverified / TBD** means no primary evidence is currently in this repository.
+## Compiled artifacts
 
-Electrical values and connector pin assignments are intentionally left unfilled until verified. Do not use this repository as a wiring instruction for connecting to the motorcycle.
+The factory and OTA images were uploaded to [`firmware/artifacts/`](../firmware/artifacts/) after the user approved including them in the private repository. The ELF, MD5 sidecar, and raw build log remain local. SHA-256 values identify the exact files:
 
-## Related hardware reference
+| File | Bytes | SHA-256 | Status |
+|---|---:|---|---|
+| `data-logger-firmware.elf` | 20,345,468 | `ec1b7e872dbc0e6674c3a24c262a4cc6b72b972b5e8693df7a04359477678ab1` | Local only |
+| [`data-logger-firmware.factory.bin`](../firmware/artifacts/data-logger-firmware.factory.bin) | 1,065,120 | `cdb140c4a40b073605493cffcc3369df9de495f395e0d8a29dad49b564cb54c0` | Uploaded |
+| `data-logger-firmware.factory.bin.md5` | 67 | `fc17f1cd21bdac6567e464a977f620c788055aec0ed682aab5bb215514fa2870` | Local only |
+| [`data-logger-firmware.ota.bin`](../firmware/artifacts/data-logger-firmware.ota.bin) | 999,584 | `f3d26dbc3e665cdaa287e9bcc3492bb925984a51385d998c19681cb9bd5b0941` | Uploaded |
+| `data-logger-install.txt` | 23,098 | `dbe7acfa871c8a1fd98f092d4410eea961c1bd129704abcaea42a42d535da27c` | Local only |
 
-The [mimir-breakout-board repository](https://github.com/crashoveride720/mimir-breakout-board) documents the ESP32-S3 carrier and its reference modules. Details copied into this project are attributed there and should be checked against the actual logger assembly.
+## Credential handling
 
-## Importing firmware
-
-The supplied YAML is preserved at `firmware/esphome/data-logger.yaml`. The corresponding `secrets.yaml` and original ESPHome folder were not supplied. Compiled artifact filenames and SHA-256 hashes are recorded in `docs/FIRMWARE_ARTIFACTS.md`; the binaries are not in Git.
-
-## License
-
-No license has been selected for this repository yet.
+The build log confirms password-based OTA is configured, and the YAML uses secret references for Wi-Fi, API encryption, OTA, and web authentication. The user approved uploading the factory and OTA binaries to this private repository with awareness that compiled images may contain those credential values. No secret values or `secrets.yaml` were added as text files. Keep the repository private; rotate embedded credentials before making the repository public or sharing the images beyond trusted collaborators.
