@@ -15,6 +15,14 @@ This is a provisional inventory, not a purchasing-ready BOM. Quantities, exact v
 | Yamaha diagnostic connector and six-pin harness | Planned/in progress in project conversation | 1? | Connector part number, pinout, wire gauge, and verification TBD |
 | Interconnect wire and terminals | Not recorded | TBD | Gauge, insulation rating, lengths, and terminal types TBD |
 
+## Bench test equipment
+
+These items were used to validate the logger on the bench. They are test equipment, not components installed in the motorcycle data logger.
+
+| Item | Recorded identification | Qty | Status / notes |
+|---|---|---:|---|
+| USB-CAN adapter | Waveshare USB to CAN Adapter Model A, STM32-based; USB serial interface presented as `/dev/ttyUSB0` during the December 8, 2026 tests | 1 | Used with the Waveshare `canusb` utility to inject synthetic CAN frames at 500 kbps, standard ID `0x123`. Adapter was the bench traffic source, not part of the installed logger. |
+
 ## BOM completion checklist
 
 - Match each installed module to a part marking, revision, or purchase record.
