@@ -1,0 +1,980 @@
+esphome:
+  name: data-logger-s3pro
+  friendly_name: Data Logger S3-PRO (Proposed)
+  min_version: 2026.8.0
+  name_add_mac_suffix: false
+  includes:
+    - <stdio.h>
+    - <stdint.h>
+    - <string>
+    - <memory>
+    - <new>
+    - <esp_http_client.h>
+    - <mbedtls/sha256.h>
+
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            id(can_rx_frames).publish_state(0);
+            id(recording_active) = false;
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    advanced:
+      include_builtin_idf_components:
+        - fatfs
+        - esp_http_client
+      disable_vfs_support_termios: false
+      disable_vfs_support_select: false
+      disable_vfs_support_dir: false
+    sdkconfig_options:
+      CONFIG_FATFS_LFN_HEAP: "y"
+      CONFIG_FATFS_MAX_LFN: "255"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/crashoveride720/servitor-data-logger.git
+      ref: dark-logger
+      path: firmware/esphome/components
+    components: [sd_spi_card, r7_offload]
+    refresh: 0s
+
+r7_offload:
+  id: ride_offloader
+  sd_id: sd
+  url_base: "http://192.168.0.12:8090/api/v1/rides"
+  token: "${r7_telemetry_token}"
+
+# ============================================================
+# RECORDING STATE
+# ============================================================
+
+globals:
+  - id: recording_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_after_stop
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_expected_size
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: offload_delete_ready
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ride_frames_seen
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ride_frames_queued
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ride_capture_incomplete
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ride_capture_counters_valid
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ride_dropped_writes_at_start
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: can_frame_seen_this_ride
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: last_can_frame_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+# ============================================================
+# SD CARD
+# ============================================================
+
+sd_spi_card:
+  id: sd
+  # Edgehax S3-PRO onboard microSD socket, operated in SPI mode.
+  # GPIO mapping is inferred from the manufacturer's pinout; verify socket continuity before first power-up.
+  clk_pin: GPIO12
+  mosi_pin: GPIO11
+  miso_pin: GPIO13
+  cs_pin: GPIO10
+  mount_point: "/sdcard"
+  format_if_mount_failed: false
+  frequency_khz: 4000
+  queue_depth: 16
+
+  total_space:
+    name: "SD Total Space"
+
+  used_space:
+    name: "SD Used Space"
+
+  free_space:
+    name: "SD Free Space"
+
+# ============================================================
+# LOGGING
+# ============================================================
+
+logger:
+  level: DEBUG
+  logs:
+    sd_spi_card: DEBUG
+
+debug:
+  update_interval: 30s
+
+# ============================================================
+# HOME ASSISTANT API
+# ============================================================
+
+api:
+  encryption:
+    key: !secret data_logger__api_key
+
+# The bearer token is stored in ESPHome secrets as a raw token value.
+substitutions:
+  r7_telemetry_token: !secret r7_telemetry_api_token
+
+http_request:
+  id: r7_http
+  timeout: 30s
+
+json:
+
+# ============================================================
+# OTA
+# ============================================================
+
+ota:
+  - platform: esphome
+    password: !secret data_logger__ota_password
+    allow_partition_access: true
+
+# ============================================================
+# WIFI
+# ============================================================
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  manual_ip:
+    static_ip: 192.168.0.42
+    gateway: 192.168.0.5
+    subnet: 255.255.255.0
+    dns1: 192.168.0.252
+
+  use_address: 192.168.0.42
+
+# ============================================================
+# CENTRAL LOGGING
+# ============================================================
+
+udp:
+  id: syslog_udp
+  addresses:
+    - 192.168.0.67
+
+time:
+  - platform: sntp
+    id: syslog_time
+
+syslog:
+  udp_id: syslog_udp
+  time_id: syslog_time
+  port: 514
+  level: DEBUG
+  strip: true
+
+# ============================================================
+# SENSORS
+# ============================================================
+
+sensor:
+
+  # SYSTEM
+
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    id: sensor_internal_temperature
+    device_class: temperature
+    unit_of_measurement: °C
+    icon: "mdi:coolant-temperature"
+    web_server:
+      sorting_group_id: logger_group_system
+      sorting_weight: 10
+
+  - platform: uptime
+    name: "Uptime"
+    id: sensor_uptime
+    type: seconds
+    update_interval: 30s
+    web_server:
+      sorting_group_id: logger_group_system
+      sorting_weight: 20
+
+  - platform: debug
+    cpu_frequency:
+      name: "CPU Frequency"
+      web_server:
+        sorting_group_id: logger_group_system
+        sorting_weight: 30
+
+  - platform: debug
+    loop_time:
+      name: "Loop Time"
+      web_server:
+        sorting_group_id: logger_group_system
+        sorting_weight: 40
+
+  # MEMORY
+
+  - platform: debug
+    free:
+      name: "Heap Free"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 10
+
+  - platform: debug
+    block:
+      name: "Heap Largest Free Block"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 20
+
+  - platform: debug
+    min_free:
+      name: "Heap Minimum Free"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 30
+
+  - platform: debug
+    fragmentation:
+      name: "Heap Fragmentation"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 40
+
+  - platform: debug
+    psram:
+      name: "PSRAM Free"
+      web_server:
+        sorting_group_id: logger_group_memory
+        sorting_weight: 50
+
+  # NETWORK
+
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    id: sensor_wifi_signal
+    update_interval: 30s
+    device_class: signal_strength
+    unit_of_measurement: dBm
+    web_server:
+      sorting_group_id: logger_group_network
+      sorting_weight: 10
+
+  # CAN BUS
+
+  - platform: template
+    name: "CAN Received Frames"
+    id: can_rx_frames
+    icon: mdi:car-connected
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    lambda: return 0;
+    update_interval: never
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 10
+
+  # SD CARD DIAGNOSTICS
+
+  - platform: template
+    name: "SD Dropped Writes"
+    id: sd_dropped_writes
+    lambda: |-
+      return id(sd)->get_dropped_writes();
+    update_interval: 30s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 90
+
+  - platform: template
+    name: "SD Test File Size"
+    id: sd_test_file_size
+    lambda: |-
+      return (float) id(sd)->file_size("test.txt");
+    update_interval: 30s
+    accuracy_decimals: 0
+    unit_of_measurement: "B"
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 100
+
+  - platform: template
+    name: "Recording CSV Size"
+    id: recording_csv_size
+    lambda: return (float) id(sd)->file_size("can_test.csv");
+    update_interval: 5s
+    accuracy_decimals: 0
+    unit_of_measurement: "B"
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 105
+
+  - platform: template
+    name: "SD Pending Writes"
+    id: sd_pending_writes
+    lambda: return id(sd)->pending_writes();
+    update_interval: 1s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 110
+
+  - platform: template
+    name: "SD Queue High Water"
+    id: sd_queue_high_water
+    lambda: return id(sd)->get_queue_high_water();
+    update_interval: 5s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 115
+
+  - platform: template
+    name: "SD Physical Writes Successful"
+    id: sd_physical_writes_successful
+    lambda: return id(sd)->get_successful_writes();
+    update_interval: 5s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 120
+
+  - platform: template
+    name: "SD Physical Writes Failed"
+    id: sd_physical_writes_failed
+    lambda: return id(sd)->get_failed_writes();
+    update_interval: 5s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 125
+
+  - platform: template
+    name: "Ride Frames Received"
+    id: ride_frames_received_sensor
+    lambda: return (float) id(ride_frames_seen);
+    update_interval: 1s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 30
+
+  - platform: template
+    name: "Ride Frames Queued"
+    id: ride_frames_queued_sensor
+    lambda: return (float) id(ride_frames_queued);
+    update_interval: 1s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 40
+
+# ============================================================
+# TEXT SENSORS
+# ============================================================
+
+text_sensor:
+
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 20
+
+    ssid:
+      name: "WiFi SSID"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 30
+
+    bssid:
+      name: "WiFi BSSID"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 40
+
+    mac_address:
+      name: "WiFi MAC Address"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 50
+
+    dns_address:
+      name: "DNS Address"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 60
+
+    power_save_mode:
+      name: "WiFi Power Save Mode"
+      web_server:
+        sorting_group_id: logger_group_network
+        sorting_weight: 70
+
+  - platform: version
+    name: "ESPHome Version"
+    hide_timestamp: true
+    hide_hash: true
+    web_server:
+      sorting_group_id: logger_group_firmware
+      sorting_weight: 10
+
+  - platform: debug
+    device:
+      name: "Device Information"
+      web_server:
+        sorting_group_id: logger_group_firmware
+        sorting_weight: 20
+
+    reset_reason:
+      name: "Reset Reason"
+      web_server:
+        sorting_group_id: logger_group_firmware
+        sorting_weight: 30
+
+# ============================================================
+# BINARY SENSORS
+# ============================================================
+
+binary_sensor:
+
+  - platform: status
+    name: "Data Logger Status"
+    web_server:
+      sorting_group_id: logger_group_system
+      sorting_weight: 50
+
+  - platform: template
+    name: "SD Card Mounted"
+    id: sd_card_mounted
+    lambda: |-
+      return id(sd)->is_mounted();
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 110
+
+  # PHYSICAL RECORDING BUTTON
+
+  - platform: gpio
+    name: "Recording Button"
+    id: recording_button
+    pin:
+      number: GPIO4
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+    on_press:
+      then:
+        - if:
+            condition:
+              lambda: return !id(sd)->is_mounted();
+            then:
+              - logger.log:
+                  level: ERROR
+                  format: "RECORDING: Cannot start; SD card unavailable"
+            else:
+              - lambda: |-
+                  if (!id(recording_active)) {
+                    // Do not merge a retained, uncommitted ride with a new one.
+                    if (id(sd)->file_size("can_test.csv") > 0) {
+                      ESP_LOGW("LOGGER", "A ride is still pending offload; retry it before recording");
+                      return;
+                    }
+                    id(ride_frames_seen) = 0;
+                    id(ride_frames_queued) = 0;
+                    id(ride_capture_incomplete) = false;
+                    id(ride_capture_counters_valid) = true;
+                    id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                    id(can_frame_seen_this_ride) = false;
+                    id(last_can_frame_ms) = 0;
+                    id(recording_active) = true;
+                    ESP_LOGI("LOGGER", "Recording STARTED");
+                  } else {
+                    id(recording_active) = false;
+                    id(offload_after_stop) = true;
+                    ESP_LOGI("LOGGER", "Recording STOPPED; offload queued");
+                  }
+        - if:
+            condition:
+              lambda: return id(offload_after_stop);
+            then:
+              - lambda: id(offload_after_stop) = false;
+              - script.execute: offload_ride
+
+# ============================================================
+# CONTROLS
+# ============================================================
+
+# GPIO5 SINGLE RED STATUS LED
+
+switch:
+  - platform: gpio
+    id: status_led
+    name: "Logger Status LED"
+    pin: GPIO5
+    internal: true
+    restore_mode: ALWAYS_OFF
+
+  # Edgehax S3-PRO onboard indicator LEDs (manufacturer sample: GPIO40/41/42).
+  # Sample firmware drives these HIGH to illuminate; confirm polarity on the received board.
+  - platform: gpio
+    id: onboard_led_orange
+    name: "Onboard Orange LED (GPIO40)"
+    pin: GPIO40
+    restore_mode: ALWAYS_OFF
+    web_server:
+      sorting_group_id: logger_group_hardware
+      sorting_weight: 20
+
+  - platform: gpio
+    id: onboard_led_white
+    name: "Onboard White LED (GPIO41)"
+    pin: GPIO41
+    restore_mode: ALWAYS_OFF
+    web_server:
+      sorting_group_id: logger_group_hardware
+      sorting_weight: 30
+
+  - platform: gpio
+    id: onboard_led_green
+    name: "Onboard Green LED (GPIO42)"
+    pin: GPIO42
+    restore_mode: ALWAYS_OFF
+    web_server:
+      sorting_group_id: logger_group_hardware
+      sorting_weight: 40
+
+# GPIO48 UUID LED - UNCHANGED
+
+light:
+  - platform: esp32_rmt_led_strip
+    name: "Board Identification LED"
+    id: board_identification_led
+    pin: GPIO48
+    num_leds: 1
+    chipset: ws2812
+    channel_colors: GRB
+    color_correct: [50%, 0%, 50%]
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    initial_state:
+      state: true
+      red: 50%
+      green: 0%
+      blue: 50%
+      brightness: 50%
+    web_server:
+      sorting_group_id: logger_group_hardware
+      sorting_weight: 10
+
+button:
+
+  - platform: restart
+    name: "Restart Data Logger"
+    icon: "mdi:restart"
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 10
+
+  # Remote equivalent of the physical recording button.
+  - platform: template
+    name: "Remote Recording Toggle"
+    icon: mdi:record-rec
+    on_press:
+      - if:
+          condition:
+            lambda: return !id(sd)->is_mounted();
+          then:
+            - logger.log:
+                level: ERROR
+                format: "REMOTE RECORDING: Cannot start; SD card unavailable"
+          else:
+            - lambda: |-
+                if (!id(recording_active)) {
+                  if (id(sd)->file_size("can_test.csv") > 0) {
+                    ESP_LOGW("LOGGER", "REMOTE RECORDING BLOCKED: pending ride must be offloaded before a new recording");
+                    return;
+                  }
+                  id(ride_frames_seen) = 0;
+                  id(ride_frames_queued) = 0;
+                  id(ride_capture_incomplete) = false;
+                  id(ride_capture_counters_valid) = true;
+                  id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                  id(can_frame_seen_this_ride) = false;
+                  id(last_can_frame_ms) = 0;
+                  id(recording_active) = true;
+                  ESP_LOGI("LOGGER", "REMOTE RECORDING STARTED");
+                } else {
+                  id(recording_active) = false;
+                  id(offload_after_stop) = true;
+                  ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED; offload queued");
+                }
+      - if:
+          condition:
+            lambda: return id(offload_after_stop);
+          then:
+            - lambda: id(offload_after_stop) = false;
+            - script.execute: offload_ride
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 12
+
+  - platform: template
+    name: "Offload Ride Now"
+    icon: mdi:cloud-upload
+    on_press:
+      - script.execute: offload_ride
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 15
+
+  - platform: template
+    name: "Delete Pending Ride CSV"
+    icon: mdi:delete-alert
+    on_press:
+      - if:
+          condition:
+            lambda: return !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted() && id(sd)->file_size("can_test.csv") > 0;
+          then:
+            - logger.log:
+                format: "MANUAL CLEANUP: Deleting pending can_test.csv from SD card"
+                level: WARN
+            - sd_spi_card.delete_file:
+                id: sd
+                path: "can_test.csv"
+            - delay: 1s
+            - lambda: |-
+                if (id(sd)->file_size("can_test.csv") == 0) {
+                  id(offload_delete_ready) = false;
+                  id(ride_frames_seen) = 0;
+                  id(ride_frames_queued) = 0;
+                  id(ride_capture_incomplete) = false;
+                  id(ride_capture_counters_valid) = false;
+                  id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                  ESP_LOGW("LOGGER", "Manual cleanup confirmed; can_test.csv was removed");
+                } else {
+                  ESP_LOGE("LOGGER", "Manual cleanup failed; can_test.csv is still present");
+                }
+          else:
+            - logger.log:
+                format: "MANUAL CLEANUP BLOCKED: recording active, SD unavailable, or no pending CSV"
+                level: WARN
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 20
+
+  # No CAN transmit control is exposed in this receive-only S3-PRO proposal.
+
+  # SD CARD WRITE TEST
+
+  - platform: template
+    name: "SD Card Write Test"
+    icon: mdi:content-save
+    on_press:
+      - if:
+          condition:
+            lambda: return id(sd)->is_mounted();
+          then:
+            - logger.log:
+                format: "SD TEST: Queueing test.txt write"
+                level: INFO
+            - sd_spi_card.write_file:
+                id: sd
+                path: "test.txt"
+                data: "Data Logger SD card test successful.\\n"
+          else:
+            - logger.log:
+                format: "SD TEST FAILED: Card is not mounted"
+                level: ERROR
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 20
+
+  # SD CARD UNMOUNT
+
+  - platform: template
+    name: "SD Card Unmount"
+    icon: mdi:eject
+    on_press:
+      - if:
+          condition:
+            lambda: return !id(recording_active) && !id(ride_offloader)->is_busy();
+          then:
+            - sd_spi_card.unmount:
+                id: sd
+            - logger.log:
+                format: "SD card unmount requested"
+                level: INFO
+          else:
+            - logger.log:
+                format: "SD UNMOUNT BLOCKED: stop recording before unmounting"
+                level: WARN
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 30
+
+  # SD CARD FILE CLEANUP
+
+  - platform: template
+    name: "Delete SD Test File"
+    icon: mdi:delete-forever
+    on_press:
+      - if:
+          condition:
+            lambda: return id(sd)->is_mounted();
+          then:
+            - logger.log:
+                format: "SD CLEANUP: Deleting test.txt"
+                level: WARN
+            - sd_spi_card.delete_file:
+                id: sd
+                path: "test.txt"
+          else:
+            - logger.log:
+                format: "SD CLEANUP FAILED: Card is not mounted"
+                level: ERROR
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 40
+
+# ============================================================
+# STATUS LED BEHAVIOR
+# ============================================================
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+
+          // SD unavailable: slow 1 Hz warning blink.
+          if (!id(sd)->is_mounted()) {
+            if ((now % 1000U) < 500U) {
+              id(status_led).turn_on();
+            } else {
+              id(status_led).turn_off();
+            }
+            return;
+          }
+
+          // Idle: LED off.
+          if (!id(recording_active)) {
+            id(status_led).turn_off();
+            return;
+          }
+
+          // Recording with no CAN activity yet, or after traffic has stopped:
+          // solid ON.
+          if (!id(can_frame_seen_this_ride) ||
+              (uint32_t)(now - id(last_can_frame_ms)) >= 500U) {
+            id(status_led).turn_on();
+            return;
+          }
+
+          // Recent CAN traffic: short repeating pulses. This avoids spawning
+          // or restarting a script for every received frame.
+          const uint32_t phase = (uint32_t)(now - id(last_can_frame_ms)) % 100U;
+          if (phase < 35U) {
+            id(status_led).turn_on();
+          } else {
+            id(status_led).turn_off();
+          }
+
+# ============================================================
+# VERIFIED RIDE OFFLOAD
+# ============================================================
+
+script:
+  - id: offload_ride
+    mode: single
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
+              - wifi.connected:
+          then:
+            # Give queued SD writes time to settle. The component drains the
+            # queue, hashes and uploads on its own FreeRTOS worker task.
+            - delay: 3s
+            - r7_offload.start:
+                id: ride_offloader
+                frames_seen: !lambda "return id(ride_frames_seen);"
+                frames_queued: !lambda "return id(ride_frames_queued);"
+                dropped_writes: !lambda "return id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start);"
+                capture_incomplete: !lambda "return id(ride_capture_incomplete);"
+                counters_valid: !lambda "return id(ride_capture_counters_valid);"
+      - if:
+          condition:
+            lambda: return id(recording_active);
+          then:
+            - logger.log:
+                level: WARN
+                format: "OFFLOAD BLOCKED: recording is active"
+
+# ============================================================
+# WEB SERVER
+# ============================================================
+
+web_server:
+  port: 81
+  version: 3
+
+  auth:
+    username: !secret web_server_user
+    password: !secret web_server_pass
+    type: digest
+
+  sorting_groups:
+
+    - id: logger_group_system
+      name: "🧠 SYSTEM"
+      sorting_weight: 10
+
+    - id: logger_group_memory
+      name: "💾 MEMORY"
+      sorting_weight: 20
+
+    - id: logger_group_network
+      name: "📡 NETWORK"
+      sorting_weight: 30
+
+    - id: logger_group_hardware
+      name: "🔧 HARDWARE"
+      sorting_weight: 40
+
+    - id: logger_group_controls
+      name: "🛠️ CONTROLS"
+      sorting_weight: 50
+
+    - id: logger_group_firmware
+      name: "📋 FIRMWARE / DEBUG"
+      sorting_weight: 60
+
+    - id: logger_group_can
+      name: "🚗 CAN BUS"
+      sorting_weight: 70
+
+# ============================================================
+# SAFE MODE
+# ============================================================
+
+safe_mode:
+  disabled: false
+
+# ============================================================
+# CAN BUS
+# ============================================================
+
+canbus:
+  - platform: esp32_can
+    id: datalogger_can
+    # TX pin is still required by TWAI initialization, but LISTENONLY disables transmission.
+    tx_pin: GPIO1
+    rx_pin: GPIO6
+    can_id: 0x123
+    bit_rate: 500kbps
+    mode: LISTENONLY
+
+    on_frame:
+      - can_id: 0x123
+        then:
+          - lambda: |-
+              // Track CAN activity for the status LED without launching a script.
+              if (id(recording_active)) {
+                id(can_frame_seen_this_ride) = true;
+                id(last_can_frame_ms) = millis();
+              }
+
+              // Always count received CAN frames.
+              id(can_rx_frames).publish_state(
+                id(can_rx_frames).state + 1
+              );
+
+              // Only write frames while manual recording is active.
+              if (!id(recording_active)) {
+                return;
+              }
+
+              id(ride_frames_seen)++;
+
+              if (!id(sd)->is_mounted()) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD card not mounted; frame not saved");
+                return;
+              }
+
+              char line[96];
+              int pos = snprintf(
+                line, sizeof(line),
+                "%lu,0x%03lX,%u,",
+                (unsigned long) millis(),
+                (unsigned long) can_id,
+                (unsigned int) x.size()
+              );
+
+              for (size_t i = 0; i < x.size(); i++) {
+                pos += snprintf(
+                  line + pos, sizeof(line) - pos,
+                  "%02X", x[i]
+                );
+              }
+              line[pos++] = '\n';
+              line[pos] = '\0';
+
+              if (!id(sd)->append_file("can_test.csv", std::string(line, pos))) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD queue rejected CAN frame");
+              } else {
+                id(ride_frames_queued)++;
+              }
