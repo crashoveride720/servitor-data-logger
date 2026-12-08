@@ -172,9 +172,12 @@ bool SDSPICard::enqueue_(const std::string &path, const std::string &data, Write
   if (xQueueSend(this->queue_, &req, 0) != pdTRUE) {
     this->pending_writes_.fetch_sub(1);
     this->dropped_++;
-    ESP_LOGW(TAG, "Write queue full, dropped (total dropped: %u)", this->dropped_);
+    ESP_LOGW(TAG, "Write queue full, dropped (total dropped: %u)", this->dropped_.load());
     return false;
   }
+  const uint32_t pending = this->pending_writes_.load();
+  uint32_t high = this->queue_high_water_.load();
+  while (pending > high && !this->queue_high_water_.compare_exchange_weak(high, pending)) {}
   return true;
 }
 
@@ -205,6 +208,7 @@ void SDSPICard::service_queue_() {
       if (!this->lock_(5000)) {
         ESP_LOGW(TAG, "Timed out waiting for card lock, dropping write");
         this->dropped_++;
+        this->failed_writes_++;
         this->pending_writes_.fetch_sub(1);
         continue;
       }
@@ -219,10 +223,13 @@ void SDSPICard::handle_request_(const SDWriteRequest &req) {
   const std::string path = this->full_path_(req.path);
 
   if (req.mode == WriteMode::DELETE) {
-    if (::remove(path.c_str()) != 0)
+    if (::remove(path.c_str()) != 0) {
       ESP_LOGW(TAG, "Failed to delete %s", path.c_str());
-    else
+      this->failed_writes_++;
+    } else {
       ESP_LOGD(TAG, "Deleted %s", path.c_str());
+      this->successful_writes_++;
+    }
     return;
   }
 
@@ -230,16 +237,18 @@ void SDSPICard::handle_request_(const SDWriteRequest &req) {
   FILE *f = fopen(path.c_str(), fmode);
   if (f == nullptr) {
     ESP_LOGE(TAG, "Failed to open %s for writing", path.c_str());
+    this->failed_writes_++;
     return;
   }
 
   const size_t written = fwrite(req.data, 1, req.len, f);
-  fclose(f);
-
-  if (written != req.len) {
-    ESP_LOGE(TAG, "Short write to %s: %u of %u bytes", path.c_str(), (unsigned) written,
-             (unsigned) req.len);
+  const int close_result = fclose(f);
+  if (written != req.len || close_result != 0) {
+    ESP_LOGE(TAG, "Write failed for %s: wrote %u of %u bytes; fclose=%d", path.c_str(),
+             (unsigned) written, (unsigned) req.len, close_result);
+    this->failed_writes_++;
   } else {
+    this->successful_writes_++;
     ESP_LOGV(TAG, "Wrote %u bytes to %s", (unsigned) written, path.c_str());
   }
 }
