@@ -46,8 +46,14 @@ external_components:
       url: https://github.com/crashoveride720/servitor-data-logger.git
       ref: esp32-s3-offload-fix
       path: firmware/esphome/components
-    components: [sd_spi_card]
+    components: [sd_spi_card, r7_offload]
     refresh: 0s
+
+r7_offload:
+  id: ride_offloader
+  sd_id: sd
+  url_base: "http://192.168.0.12:8090/api/v1/rides"
+  token: "${r7_telemetry_token}"
 
 # ============================================================
 # RECORDING STATE
@@ -698,204 +704,26 @@ script:
       - if:
           condition:
             and:
-              - lambda: return !id(recording_active) && id(sd)->is_mounted();
+              - lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader).is_busy();
               - wifi.connected:
           then:
-            # append_file() queues writes; wait for the queue to drain, then require
-            # an unchanged file size before reading or sending the ride.
+            # Give queued SD writes time to settle. The component drains the
+            # queue, hashes and uploads on its own FreeRTOS worker task.
             - delay: 3s
-            - lambda: |-
-                id(offload_delete_ready) = false;
-                id(offload_expected_size) = id(sd)->file_size("can_test.csv");
-                if (id(offload_expected_size) == 0) {
-                  ESP_LOGI("OFFLOAD", "No ride file to upload");
-                }
-            - delay: 2s
-            - lambda: |-
-                if (id(recording_active) || !id(sd)->is_mounted()) {
-                  ESP_LOGW("OFFLOAD", "Upload cancelled because recording started or SD is unavailable");
-                  return;
-                }
-
-                const uint32_t file_size = id(sd)->file_size("can_test.csv");
-                if (id(offload_expected_size) == 0 || file_size != id(offload_expected_size)) {
-                  ESP_LOGW("OFFLOAD", "Ride file is empty or still changing; keeping it on SD");
-                  return;
-                }
-
-                FILE *file = fopen("/sdcard/can_test.csv", "rb");
-                if (file == nullptr) {
-                  ESP_LOGE("OFFLOAD", "Could not open /sdcard/can_test.csv; retaining it");
-                  return;
-                }
-
-                // Hash the exact bytes first so the request can carry the digest
-                // before streaming the same file to the API.
-                alignas(32) mbedtls_sha256_context sha_ctx;
-                mbedtls_sha256_init(&sha_ctx);
-                if (mbedtls_sha256_starts(&sha_ctx, 0) != 0) {
-                  mbedtls_sha256_free(&sha_ctx);
-                  fclose(file);
-                  ESP_LOGE("OFFLOAD", "SHA-256 initialization failed; retaining ride");
-                  return;
-                }
-
-                // Keep the file buffer off the ESPHome loop stack. A 4 KB local
-                // array here can leave too little stack for the HTTP client.
-                std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[1024]);
-                if (!buffer) {
-                  fclose(file);
-                  ESP_LOGE("OFFLOAD", "Could not allocate upload buffer; retaining ride");
-                  return;
-                }
-
-                size_t count = 0;
-                bool read_ok = true;
-                uint32_t csv_record_count = 0;
-                while ((count = fread(buffer.get(), 1, 1024, file)) > 0) {
-                  for (size_t i = 0; i < count; i++) {
-                    if (buffer[i] == '\n') csv_record_count++;
-                  }
-                  if (mbedtls_sha256_update(&sha_ctx, buffer.get(), count) != 0) {
-                    read_ok = false;
-                    break;
-                  }
-                }
-                if (ferror(file)) read_ok = false;
-                alignas(32) uint8_t digest[32];
-                if (read_ok && mbedtls_sha256_finish(&sha_ctx, digest) != 0) read_ok = false;
-                mbedtls_sha256_free(&sha_ctx);
-                if (!read_ok || fseek(file, 0, SEEK_SET) != 0) {
-                  fclose(file);
-                  ESP_LOGE("OFFLOAD", "Could not hash or rewind the ride; retaining it");
-                  return;
-                }
-
-                const uint32_t dropped_writes = id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start);
-                bool capture_complete = csv_record_count > 0;
-                if (id(ride_capture_counters_valid)) {
-                  capture_complete = capture_complete && !id(ride_capture_incomplete) && dropped_writes == 0 &&
-                    id(ride_frames_seen) == id(ride_frames_queued) &&
-                    id(ride_frames_queued) == csv_record_count;
-                  if (!capture_complete) {
-                    ESP_LOGE("OFFLOAD", "Capture incomplete: received=%lu queued=%lu CSV=%lu dropped=%lu; retaining SD file",
-                      (unsigned long) id(ride_frames_seen), (unsigned long) id(ride_frames_queued),
-                      (unsigned long) csv_record_count, (unsigned long) dropped_writes);
-                  }
-                } else {
-                  // After a reboot, only the on-card CSV survives. Its SHA-256 and
-                  // parsed row count must still match the server receipt before deletion.
-                  ESP_LOGW("OFFLOAD", "Retrying retained CSV after reboot; validating file rows against server receipt");
-                }
-
-                char sha_hex[65];
-                for (size_t i = 0; i < sizeof(digest); i++) snprintf(sha_hex + (i * 2), 3, "%02x", digest[i]);
-                sha_hex[64] = '\0';
-                const std::string ride_id = std::string("r7-") + sha_hex;
-                const std::string url = std::string("http://192.168.0.12:8090/api/v1/rides/") + ride_id;
-                const std::string authorization = std::string("Bearer ${r7_telemetry_token}");
-
-                esp_http_client_config_t config = {};
-                config.url = url.c_str();
-                config.timeout_ms = 30000;
-                config.disable_auto_redirect = true;
-                esp_http_client_handle_t client = esp_http_client_init(&config);
-                if (client == nullptr) {
-                  fclose(file);
-                  ESP_LOGE("OFFLOAD", "HTTP client initialization failed; retaining ride");
-                  return;
-                }
-
-                esp_http_client_set_method(client, HTTP_METHOD_POST);
-                esp_http_client_set_header(client, "Authorization", authorization.c_str());
-                esp_http_client_set_header(client, "Content-Type", "text/csv");
-                esp_http_client_set_header(client, "X-Content-SHA256", sha_hex);
-
-                bool upload_ok = esp_http_client_open(client, file_size) == ESP_OK;
-                while (upload_ok) {
-                  count = fread(buffer.get(), 1, 1024, file);
-                  if (count == 0) {
-                    if (ferror(file)) upload_ok = false;
-                    break;
-                  }
-                  size_t sent = 0;
-                  while (sent < count) {
-                    const int written = esp_http_client_write(
-                      client, reinterpret_cast<const char *>(buffer.get() + sent), count - sent
-                    );
-                    if (written <= 0) {
-                      upload_ok = false;
-                      break;
-                    }
-                    sent += static_cast<size_t>(written);
-                  }
-                }
-                fclose(file);
-
-                if (upload_ok) esp_http_client_fetch_headers(client);
-                const int status = esp_http_client_get_status_code(client);
-                char response_body[1024];
-                size_t response_size = 0;
-                if (upload_ok && status == 200) {
-                  while (response_size < sizeof(response_body) - 1) {
-                    const int got = esp_http_client_read(
-                      client, response_body + response_size,
-                      sizeof(response_body) - response_size - 1
-                    );
-                    if (got == 0) break;
-                    if (got < 0) {
-                      upload_ok = false;
-                      break;
-                    }
-                    response_size += static_cast<size_t>(got);
-                  }
-                }
-                response_body[response_size] = '\0';
-                esp_http_client_close(client);
-                esp_http_client_cleanup(client);
-
-                bool committed_with_matching_receipt = false;
-                if (upload_ok && status == 200 && response_size > 0) {
-                  json::parse_json(response_body, [&](JsonObject root) -> bool {
-                    const bool committed = root["committed"] | false;
-                    const std::string receipt = root["receipt"] | "";
-                    const uint32_t server_records = root["can_records"] | 0U;
-                    const bool records_match = server_records == csv_record_count;
-                    committed_with_matching_receipt = committed && receipt == sha_hex && records_match && capture_complete;
-                    if (committed && receipt == sha_hex && !records_match) {
-                      ESP_LOGE("OFFLOAD", "Server record count mismatch: CSV=%lu server=%lu; retaining SD file",
-                        (unsigned long) csv_record_count, (unsigned long) server_records);
-                    }
-                    return committed_with_matching_receipt;
-                  });
-                }
-
-                if (committed_with_matching_receipt) {
-                  id(offload_delete_ready) = true;
-                  ESP_LOGI("OFFLOAD", "Server committed ride %s with matching SHA-256 receipt", ride_id.c_str());
-                } else {
-                  ESP_LOGW("OFFLOAD", "Upload not confirmed (HTTP %d); retaining ride for retry", status);
-                }
-            - if:
-                condition:
-                  lambda: return id(offload_delete_ready) && !id(recording_active) && id(sd)->is_mounted();
-                then:
-                  - sd_spi_card.delete_file:
-                      id: sd
-                      path: "can_test.csv"
-                  - delay: 1s
-                  - lambda: |-
-                      if (id(sd)->file_size("can_test.csv") == 0) {
-                        ESP_LOGI("OFFLOAD", "Server receipt verified; can_test.csv deletion confirmed");
-                        id(ride_frames_seen) = 0;
-                        id(ride_frames_queued) = 0;
-                        id(ride_capture_incomplete) = false;
-                        id(ride_capture_counters_valid) = false;
-                        id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
-                      } else {
-                        ESP_LOGE("OFFLOAD", "Delete was queued but can_test.csv is still present; keeping it for retry");
-                      }
-            - lambda: id(offload_delete_ready) = false;
+            - r7_offload.start:
+                id: ride_offloader
+                frames_seen: !lambda "return id(ride_frames_seen);"
+                frames_queued: !lambda "return id(ride_frames_queued);"
+                dropped_writes: !lambda "return id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start);"
+                capture_incomplete: !lambda "return id(ride_capture_incomplete);"
+                counters_valid: !lambda "return id(ride_capture_counters_valid);"
+      - if:
+          condition:
+            lambda: return id(recording_active);
+          then:
+            - logger.log:
+                level: WARN
+                format: "OFFLOAD BLOCKED: recording is active"
 
 # ============================================================
 # WEB SERVER
