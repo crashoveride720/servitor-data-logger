@@ -1,18 +1,23 @@
 esphome:
   name: data-logger
   friendly_name: Data Logger
-  min_version: 2026.4.0
+  min_version: 2026.8.0
   name_add_mac_suffix: false
+  includes:
+    - <stdio.h>
+    - <stdint.h>
+    - <string>
+    - <memory>
+    - <new>
+    - <esp_http_client.h>
+    - <mbedtls/sha256.h>
 
   on_boot:
     - priority: -100
       then:
         - lambda: |-
             id(can_rx_frames).publish_state(0);
-
-# ============================================================
-# ESP32 HARDWARE
-# ============================================================
+            id(recording_active) = false;
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -21,7 +26,9 @@ esp32:
   framework:
     type: esp-idf
     advanced:
-      include_builtin_idf_components: ["fatfs"]
+      include_builtin_idf_components:
+        - fatfs
+        - esp_http_client
       disable_vfs_support_termios: false
       disable_vfs_support_select: false
       disable_vfs_support_dir: false
@@ -33,10 +40,6 @@ psram:
   mode: octal
   speed: 80MHz
 
-# ============================================================
-# EXTERNAL COMPONENTS
-# ============================================================
-
 external_components:
   - source:
       type: git
@@ -47,14 +50,64 @@ external_components:
     refresh: 0s
 
 # ============================================================
+# RECORDING STATE
+# ============================================================
+
+globals:
+  - id: recording_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_after_stop
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_expected_size
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: offload_delete_ready
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ride_frames_seen
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ride_frames_queued
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ride_capture_incomplete
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ride_capture_counters_valid
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: ride_dropped_writes_at_start
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: can_frame_seen_this_ride
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: last_can_frame_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+# ============================================================
 # SD CARD
 # ============================================================
 
 sd_spi_card:
   id: sd
-  clk_pin: GPIO13
+  clk_pin: GPIO8
   mosi_pin: GPIO12
-  miso_pin: GPIO14
+  miso_pin: GPIO10
   cs_pin: GPIO11
   mount_point: "/sdcard"
   format_if_mount_failed: false
@@ -90,6 +143,16 @@ api:
   encryption:
     key: !secret data_logger__api_key
 
+# The bearer token is stored in ESPHome secrets as a raw token value.
+substitutions:
+  r7_telemetry_token: !secret r7_telemetry_api_token
+
+http_request:
+  id: r7_http
+  timeout: 30s
+
+json:
+
 # ============================================================
 # OTA
 # ============================================================
@@ -99,8 +162,6 @@ ota:
     password: !secret data_logger__ota_password
     allow_partition_access: true
 
-  - platform: web_server
-
 # ============================================================
 # WIFI
 # ============================================================
@@ -108,6 +169,14 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+
+  manual_ip:
+    static_ip: 192.168.0.41
+    gateway: 192.168.0.5
+    subnet: 255.255.255.0
+    dns1: 192.168.0.252
+
+  use_address: 192.168.0.41
 
 # ============================================================
 # CENTRAL LOGGING
@@ -266,8 +335,6 @@ sensor:
 
 text_sensor:
 
-  # NETWORK INFORMATION
-
   - platform: wifi_info
     ip_address:
       name: "IP Address"
@@ -305,8 +372,6 @@ text_sensor:
         sorting_group_id: logger_group_network
         sorting_weight: 70
 
-  # FIRMWARE
-
   - platform: version
     name: "ESPHome Version"
     hide_timestamp: true
@@ -314,8 +379,6 @@ text_sensor:
     web_server:
       sorting_group_id: logger_group_firmware
       sorting_weight: 10
-
-  # ESP32 DEBUG INFORMATION
 
   - platform: debug
     device:
@@ -331,7 +394,7 @@ text_sensor:
         sorting_weight: 30
 
 # ============================================================
-# NODE STATUS
+# BINARY SENSORS
 # ============================================================
 
 binary_sensor:
@@ -341,8 +404,6 @@ binary_sensor:
     web_server:
       sorting_group_id: logger_group_system
       sorting_weight: 50
-
-  # SD CARD STATUS
 
   - platform: template
     name: "SD Card Mounted"
@@ -354,9 +415,71 @@ binary_sensor:
       sorting_group_id: logger_group_memory
       sorting_weight: 110
 
+  # PHYSICAL RECORDING BUTTON
+
+  - platform: gpio
+    name: "Recording Button"
+    id: recording_button
+    pin:
+      number: GPIO4
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+    on_press:
+      then:
+        - if:
+            condition:
+              lambda: return !id(sd)->is_mounted();
+            then:
+              - logger.log:
+                  level: ERROR
+                  format: "RECORDING: Cannot start; SD card unavailable"
+            else:
+              - lambda: |-
+                  if (!id(recording_active)) {
+                    // Do not merge a retained, uncommitted ride with a new one.
+                    if (id(sd)->file_size("can_test.csv") > 0) {
+                      ESP_LOGW("LOGGER", "A ride is still pending offload; retry it before recording");
+                      return;
+                    }
+                    id(ride_frames_seen) = 0;
+                    id(ride_frames_queued) = 0;
+                    id(ride_capture_incomplete) = false;
+                    id(ride_capture_counters_valid) = true;
+                    id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                    id(can_frame_seen_this_ride) = false;
+                    id(last_can_frame_ms) = 0;
+                    id(recording_active) = true;
+                    ESP_LOGI("LOGGER", "Recording STARTED");
+                  } else {
+                    id(recording_active) = false;
+                    id(offload_after_stop) = true;
+                    ESP_LOGI("LOGGER", "Recording STOPPED; offload queued");
+                  }
+        - if:
+            condition:
+              lambda: return id(offload_after_stop);
+            then:
+              - lambda: id(offload_after_stop) = false;
+              - script.execute: offload_ride
+
 # ============================================================
 # CONTROLS
 # ============================================================
+
+# GPIO5 SINGLE RED STATUS LED
+
+switch:
+  - platform: gpio
+    id: status_led
+    name: "Logger Status LED"
+    pin: GPIO5
+    internal: true
+    restore_mode: ALWAYS_OFF
+
+# GPIO48 UUID LED - UNCHANGED
 
 light:
   - platform: esp32_rmt_led_strip
@@ -369,6 +492,12 @@ light:
     color_correct: [50%, 0%, 50%]
     restore_mode: ALWAYS_OFF
     default_transition_length: 0s
+    initial_state:
+      state: true
+      red: 50%
+      green: 0%
+      blue: 50%
+      brightness: 50%
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
@@ -381,6 +510,50 @@ button:
     web_server:
       sorting_group_id: logger_group_controls
       sorting_weight: 10
+
+  - platform: template
+    name: "Offload Ride Now"
+    icon: mdi:cloud-upload
+    on_press:
+      - script.execute: offload_ride
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 15
+
+  - platform: template
+    name: "Delete Pending Ride CSV"
+    icon: mdi:delete-alert
+    on_press:
+      - if:
+          condition:
+            lambda: return !id(recording_active) && id(sd)->is_mounted() && id(sd)->file_size("can_test.csv") > 0;
+          then:
+            - logger.log:
+                format: "MANUAL CLEANUP: Deleting pending can_test.csv from SD card"
+                level: WARN
+            - sd_spi_card.delete_file:
+                id: sd
+                path: "can_test.csv"
+            - delay: 1s
+            - lambda: |-
+                if (id(sd)->file_size("can_test.csv") == 0) {
+                  id(offload_delete_ready) = false;
+                  id(ride_frames_seen) = 0;
+                  id(ride_frames_queued) = 0;
+                  id(ride_capture_incomplete) = false;
+                  id(ride_capture_counters_valid) = false;
+                  id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                  ESP_LOGW("LOGGER", "Manual cleanup confirmed; can_test.csv was removed");
+                } else {
+                  ESP_LOGE("LOGGER", "Manual cleanup failed; can_test.csv is still present");
+                }
+          else:
+            - logger.log:
+                format: "MANUAL CLEANUP BLOCKED: recording active, SD unavailable, or no pending CSV"
+                level: WARN
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 20
 
   # CAN TRANSMIT TEST
 
@@ -430,14 +603,299 @@ button:
     name: "SD Card Unmount"
     icon: mdi:eject
     on_press:
-      - sd_spi_card.unmount:
-          id: sd
-      - logger.log:
-          format: "SD card unmount requested"
-          level: INFO
+      - if:
+          condition:
+            lambda: return !id(recording_active);
+          then:
+            - sd_spi_card.unmount:
+                id: sd
+            - logger.log:
+                format: "SD card unmount requested"
+                level: INFO
+          else:
+            - logger.log:
+                format: "SD UNMOUNT BLOCKED: stop recording before unmounting"
+                level: WARN
     web_server:
       sorting_group_id: logger_group_controls
       sorting_weight: 30
+
+  # SD CARD FILE CLEANUP
+
+  - platform: template
+    name: "Delete SD Test File"
+    icon: mdi:delete-forever
+    on_press:
+      - if:
+          condition:
+            lambda: return id(sd)->is_mounted();
+          then:
+            - logger.log:
+                format: "SD CLEANUP: Deleting test.txt"
+                level: WARN
+            - sd_spi_card.delete_file:
+                id: sd
+                path: "test.txt"
+          else:
+            - logger.log:
+                format: "SD CLEANUP FAILED: Card is not mounted"
+                level: ERROR
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 40
+
+# ============================================================
+# STATUS LED BEHAVIOR
+# ============================================================
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+
+          // SD unavailable: slow 1 Hz warning blink.
+          if (!id(sd)->is_mounted()) {
+            if ((now % 1000U) < 500U) {
+              id(status_led).turn_on();
+            } else {
+              id(status_led).turn_off();
+            }
+            return;
+          }
+
+          // Idle: LED off.
+          if (!id(recording_active)) {
+            id(status_led).turn_off();
+            return;
+          }
+
+          // Recording with no CAN activity yet, or after traffic has stopped:
+          // solid ON.
+          if (!id(can_frame_seen_this_ride) ||
+              (uint32_t)(now - id(last_can_frame_ms)) >= 500U) {
+            id(status_led).turn_on();
+            return;
+          }
+
+          // Recent CAN traffic: short repeating pulses. This avoids spawning
+          // or restarting a script for every received frame.
+          const uint32_t phase = (uint32_t)(now - id(last_can_frame_ms)) % 100U;
+          if (phase < 35U) {
+            id(status_led).turn_on();
+          } else {
+            id(status_led).turn_off();
+          }
+
+# ============================================================
+# VERIFIED RIDE OFFLOAD
+# ============================================================
+
+script:
+  - id: offload_ride
+    mode: single
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: return !id(recording_active) && id(sd)->is_mounted();
+              - wifi.connected:
+          then:
+            # append_file() queues writes; wait for the queue to drain, then require
+            # an unchanged file size before reading or sending the ride.
+            - delay: 3s
+            - lambda: |-
+                id(offload_delete_ready) = false;
+                id(offload_expected_size) = id(sd)->file_size("can_test.csv");
+                if (id(offload_expected_size) == 0) {
+                  ESP_LOGI("OFFLOAD", "No ride file to upload");
+                }
+            - delay: 2s
+            - lambda: |-
+                if (id(recording_active) || !id(sd)->is_mounted()) {
+                  ESP_LOGW("OFFLOAD", "Upload cancelled because recording started or SD is unavailable");
+                  return;
+                }
+
+                const uint32_t file_size = id(sd)->file_size("can_test.csv");
+                if (id(offload_expected_size) == 0 || file_size != id(offload_expected_size)) {
+                  ESP_LOGW("OFFLOAD", "Ride file is empty or still changing; keeping it on SD");
+                  return;
+                }
+
+                FILE *file = fopen("/sdcard/can_test.csv", "rb");
+                if (file == nullptr) {
+                  ESP_LOGE("OFFLOAD", "Could not open /sdcard/can_test.csv; retaining it");
+                  return;
+                }
+
+                // Hash the exact bytes first so the request can carry the digest
+                // before streaming the same file to the API.
+                alignas(32) mbedtls_sha256_context sha_ctx;
+                mbedtls_sha256_init(&sha_ctx);
+                if (mbedtls_sha256_starts(&sha_ctx, 0) != 0) {
+                  mbedtls_sha256_free(&sha_ctx);
+                  fclose(file);
+                  ESP_LOGE("OFFLOAD", "SHA-256 initialization failed; retaining ride");
+                  return;
+                }
+
+                // Keep the file buffer off the ESPHome loop stack. A 4 KB local
+                // array here can leave too little stack for the HTTP client.
+                std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[1024]);
+                if (!buffer) {
+                  fclose(file);
+                  ESP_LOGE("OFFLOAD", "Could not allocate upload buffer; retaining ride");
+                  return;
+                }
+
+                size_t count = 0;
+                bool read_ok = true;
+                uint32_t csv_record_count = 0;
+                while ((count = fread(buffer.get(), 1, 1024, file)) > 0) {
+                  for (size_t i = 0; i < count; i++) {
+                    if (buffer[i] == '\n') csv_record_count++;
+                  }
+                  if (mbedtls_sha256_update(&sha_ctx, buffer.get(), count) != 0) {
+                    read_ok = false;
+                    break;
+                  }
+                }
+                if (ferror(file)) read_ok = false;
+                alignas(32) uint8_t digest[32];
+                if (read_ok && mbedtls_sha256_finish(&sha_ctx, digest) != 0) read_ok = false;
+                mbedtls_sha256_free(&sha_ctx);
+                if (!read_ok || fseek(file, 0, SEEK_SET) != 0) {
+                  fclose(file);
+                  ESP_LOGE("OFFLOAD", "Could not hash or rewind the ride; retaining it");
+                  return;
+                }
+
+                const uint32_t dropped_writes = id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start);
+                bool capture_complete = csv_record_count > 0;
+                if (id(ride_capture_counters_valid)) {
+                  capture_complete = capture_complete && !id(ride_capture_incomplete) && dropped_writes == 0 &&
+                    id(ride_frames_seen) == id(ride_frames_queued) &&
+                    id(ride_frames_queued) == csv_record_count;
+                  if (!capture_complete) {
+                    ESP_LOGE("OFFLOAD", "Capture incomplete: received=%lu queued=%lu CSV=%lu dropped=%lu; retaining SD file",
+                      (unsigned long) id(ride_frames_seen), (unsigned long) id(ride_frames_queued),
+                      (unsigned long) csv_record_count, (unsigned long) dropped_writes);
+                  }
+                } else {
+                  // After a reboot, only the on-card CSV survives. Its SHA-256 and
+                  // parsed row count must still match the server receipt before deletion.
+                  ESP_LOGW("OFFLOAD", "Retrying retained CSV after reboot; validating file rows against server receipt");
+                }
+
+                char sha_hex[65];
+                for (size_t i = 0; i < sizeof(digest); i++) snprintf(sha_hex + (i * 2), 3, "%02x", digest[i]);
+                sha_hex[64] = '\0';
+                const std::string ride_id = std::string("r7-") + sha_hex;
+                const std::string url = std::string("http://192.168.0.12:8090/api/v1/rides/") + ride_id;
+                const std::string authorization = std::string("Bearer ${r7_telemetry_token}");
+
+                esp_http_client_config_t config = {};
+                config.url = url.c_str();
+                config.timeout_ms = 30000;
+                config.disable_auto_redirect = true;
+                esp_http_client_handle_t client = esp_http_client_init(&config);
+                if (client == nullptr) {
+                  fclose(file);
+                  ESP_LOGE("OFFLOAD", "HTTP client initialization failed; retaining ride");
+                  return;
+                }
+
+                esp_http_client_set_method(client, HTTP_METHOD_POST);
+                esp_http_client_set_header(client, "Authorization", authorization.c_str());
+                esp_http_client_set_header(client, "Content-Type", "text/csv");
+                esp_http_client_set_header(client, "X-Content-SHA256", sha_hex);
+
+                bool upload_ok = esp_http_client_open(client, file_size) == ESP_OK;
+                while (upload_ok) {
+                  count = fread(buffer.get(), 1, 1024, file);
+                  if (count == 0) {
+                    if (ferror(file)) upload_ok = false;
+                    break;
+                  }
+                  size_t sent = 0;
+                  while (sent < count) {
+                    const int written = esp_http_client_write(
+                      client, reinterpret_cast<const char *>(buffer.get() + sent), count - sent
+                    );
+                    if (written <= 0) {
+                      upload_ok = false;
+                      break;
+                    }
+                    sent += static_cast<size_t>(written);
+                  }
+                }
+                fclose(file);
+
+                if (upload_ok) esp_http_client_fetch_headers(client);
+                const int status = esp_http_client_get_status_code(client);
+                char response_body[1024];
+                size_t response_size = 0;
+                if (upload_ok && status == 200) {
+                  while (response_size < sizeof(response_body) - 1) {
+                    const int got = esp_http_client_read(
+                      client, response_body + response_size,
+                      sizeof(response_body) - response_size - 1
+                    );
+                    if (got == 0) break;
+                    if (got < 0) {
+                      upload_ok = false;
+                      break;
+                    }
+                    response_size += static_cast<size_t>(got);
+                  }
+                }
+                response_body[response_size] = '\0';
+                esp_http_client_close(client);
+                esp_http_client_cleanup(client);
+
+                bool committed_with_matching_receipt = false;
+                if (upload_ok && status == 200 && response_size > 0) {
+                  json::parse_json(response_body, [&](JsonObject root) -> bool {
+                    const bool committed = root["committed"] | false;
+                    const std::string receipt = root["receipt"] | "";
+                    const uint32_t server_records = root["can_records"] | 0U;
+                    const bool records_match = server_records == csv_record_count;
+                    committed_with_matching_receipt = committed && receipt == sha_hex && records_match && capture_complete;
+                    if (committed && receipt == sha_hex && !records_match) {
+                      ESP_LOGE("OFFLOAD", "Server record count mismatch: CSV=%lu server=%lu; retaining SD file",
+                        (unsigned long) csv_record_count, (unsigned long) server_records);
+                    }
+                    return committed_with_matching_receipt;
+                  });
+                }
+
+                if (committed_with_matching_receipt) {
+                  id(offload_delete_ready) = true;
+                  ESP_LOGI("OFFLOAD", "Server committed ride %s with matching SHA-256 receipt", ride_id.c_str());
+                } else {
+                  ESP_LOGW("OFFLOAD", "Upload not confirmed (HTTP %d); retaining ride for retry", status);
+                }
+            - if:
+                condition:
+                  lambda: return id(offload_delete_ready) && !id(recording_active) && id(sd)->is_mounted();
+                then:
+                  - sd_spi_card.delete_file:
+                      id: sd
+                      path: "can_test.csv"
+                  - delay: 1s
+                  - lambda: |-
+                      if (id(sd)->file_size("can_test.csv") == 0) {
+                        ESP_LOGI("OFFLOAD", "Server receipt verified; can_test.csv deletion confirmed");
+                        id(ride_frames_seen) = 0;
+                        id(ride_frames_queued) = 0;
+                        id(ride_capture_incomplete) = false;
+                        id(ride_capture_counters_valid) = false;
+                        id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                      } else {
+                        ESP_LOGE("OFFLOAD", "Delete was queued but can_test.csv is still present; keeping it for retry");
+                      }
+            - lambda: id(offload_delete_ready) = false;
 
 # ============================================================
 # WEB SERVER
@@ -496,8 +954,8 @@ safe_mode:
 canbus:
   - platform: esp32_can
     id: datalogger_can
-    tx_pin: GPIO20
-    rx_pin: GPIO19
+    tx_pin: GPIO13
+    rx_pin: GPIO14
     can_id: 0x123
     bit_rate: 500kbps
     mode: NO_ACK
@@ -506,9 +964,37 @@ canbus:
       - can_id: 0x123
         then:
           - lambda: |-
+              // Track CAN activity for the status LED without launching a script.
+              if (id(recording_active)) {
+                id(can_frame_seen_this_ride) = true;
+                id(last_can_frame_ms) = millis();
+              }
+
+              // Always count received CAN frames.
               id(can_rx_frames).publish_state(
                 id(can_rx_frames).state + 1
               );
 
-              ESP_LOGI("CAN", "Received frame: ID=0x%lX, length=%d",
-                       (unsigned long) can_id, x.size());
+              // Only write frames while manual recording is active.
+              if (!id(recording_active)) {
+                return;
+              }
+
+              id(ride_frames_seen)++;
+
+              if (!id(sd)->is_mounted()) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD card not mounted; frame not saved");
+                return;
+              }
+
+              char line[96];
+              int pos = snprintf(
+                line, sizeof(line),
+                "%lu,0x%03lX,%u,",
+                (unsigned long) millis(),
+                (unsigned long) can_id,
+                (unsigned int) x.size()
+              );
+
+              for (size_t i = 0; i < x.size(); i++) {
