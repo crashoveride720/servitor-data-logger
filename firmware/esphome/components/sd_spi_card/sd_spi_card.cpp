@@ -268,25 +268,25 @@ size_t SDSPICard::file_size(const std::string &path) {
 }
 
 FILE *SDSPICard::open_read_file(const std::string &path) {
-  if (!this->mounted_ || !this->lock_(0)) return nullptr;
+  if (!this->mounted_ || !this->lock_(1000)) return nullptr;
   FILE *file = fopen(this->full_path_(path).c_str(), "rb");
   this->unlock_();
   return file;
 }
 bool SDSPICard::read_file_chunk(FILE *file, uint8_t *buffer, size_t capacity, size_t *bytes_read, bool *eof) {
-  if (!file || !buffer || !bytes_read || !eof || !this->mounted_ || !this->lock_(0)) return false;
+  if (!file || !buffer || !bytes_read || !eof || !this->mounted_ || !this->lock_(1000)) return false;
   const size_t count = fread(buffer, 1, capacity, file);
   const bool err = ferror(file) != 0, at_eof = feof(file) != 0;
   this->unlock_(); *bytes_read = count; *eof = at_eof;
   return !err;
 }
 bool SDSPICard::seek_read_file(FILE *file, long offset) {
-  if (!file || !this->mounted_ || !this->lock_(0)) return false;
+  if (!file || !this->mounted_ || !this->lock_(1000)) return false;
   const bool ok = fseek(file, offset, SEEK_SET) == 0; this->unlock_(); return ok;
 }
 bool SDSPICard::close_read_file(FILE *file) {
   if (!file) return true;
-  if (!this->mounted_ || !this->lock_(0)) return false;
+  if (!this->mounted_ || !this->lock_(1000)) return false;
   const bool ok = fclose(file) == 0; this->unlock_(); return ok;
 }
 
