@@ -3,7 +3,7 @@ import esphome.config_validation as cv
 from esphome import automation
 from esphome.const import CONF_ID
 
-DEPENDENCIES = ["esp32"]
+DEPENDENCIES = ["esp32", "json"]
 AUTO_LOAD = ["sd_spi_card"]
 
 r7_offload_ns = cg.esphome_ns.namespace("r7_offload")
