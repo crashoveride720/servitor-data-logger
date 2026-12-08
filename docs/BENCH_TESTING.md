@@ -86,7 +86,7 @@ The firmware blocks starting a new recording while an earlier can_test.csv remai
 - Server file size: 287.1 KB.
 - Server record timestamp: 2026-12-08 09:19:40.
 - ESPHome stopped recording at 09:19:31, started offload at 09:19:34, verified receipt at 09:19:41, and confirmed deletion of /sdcard/can_test.csv at 09:19:41.
-- Final diagnostics: SD dropped writes 0, pending writes 0, queue high water 1, physical write failures 0, and 18,001 successful writer/file operations after the test/reboot baseline.
+- Final diagnostics: SD dropped writes 0, pending writes 0, queue high water 1, physical write failures 0, and 9,001 successful writer/file operations after the test/reboot baseline.
 - Result: PASS.
 
 ### Approximately one-hour endurance run
