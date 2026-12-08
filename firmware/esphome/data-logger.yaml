@@ -335,6 +335,84 @@ sensor:
       sorting_group_id: logger_group_memory
       sorting_weight: 100
 
+  - platform: template
+    name: "Recording CSV Size"
+    id: recording_csv_size
+    lambda: return (float) id(sd)->file_size("can_test.csv");
+    update_interval: 5s
+    accuracy_decimals: 0
+    unit_of_measurement: "B"
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 105
+
+  - platform: template
+    name: "SD Pending Writes"
+    id: sd_pending_writes
+    lambda: return id(sd)->pending_writes();
+    update_interval: 1s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 110
+
+  - platform: template
+    name: "SD Queue High Water"
+    id: sd_queue_high_water
+    lambda: return id(sd)->get_queue_high_water();
+    update_interval: 5s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 115
+
+  - platform: template
+    name: "SD Physical Writes Successful"
+    id: sd_physical_writes_successful
+    lambda: return id(sd)->get_successful_writes();
+    update_interval: 5s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 120
+
+  - platform: template
+    name: "SD Physical Writes Failed"
+    id: sd_physical_writes_failed
+    lambda: return id(sd)->get_failed_writes();
+    update_interval: 5s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_memory
+      sorting_weight: 125
+
+  - platform: template
+    name: "Ride Frames Received"
+    id: ride_frames_received_sensor
+    lambda: return (float) id(ride_frames_seen);
+    update_interval: 1s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 30
+
+  - platform: template
+    name: "Ride Frames Queued"
+    id: ride_frames_queued_sensor
+    lambda: return (float) id(ride_frames_queued);
+    update_interval: 1s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 40
+
 # ============================================================
 # TEXT SENSORS
 # ============================================================
