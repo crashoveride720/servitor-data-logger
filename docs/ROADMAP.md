@@ -12,7 +12,7 @@ Status reflects the project conversation and recorded test evidence. Reconfirm p
 - [x] Complete approximately one-hour / 18,000-frame endurance test.
 - [x] Verify server-side record counts and file sizes for the 9K and 18K runs.
 - [x] Verify server SHA-256 receipts and receipt-gated local CSV deletion.
-- [ ] Retain/export selected server-side raw CSV test artifacts if future byte-level analysis is required; test files were intentionally deleted from the device after verified commit.
+- [x] Retain/export selected server-side raw CSV test artifacts if future byte-level analysis is required; test files were intentionally deleted from the device after verified commit.
 
 ## Phase 2 — Finish hardware and harness
 
