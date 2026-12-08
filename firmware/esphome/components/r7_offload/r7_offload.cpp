@@ -3,7 +3,6 @@
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
 #include "mbedtls/sha256.h"
-#include "cJSON.h"
 #include <cstdio>
 #include <cstring>
 #include <new>
@@ -13,6 +12,42 @@ namespace esphome { namespace r7_offload {
 static const char *const TAG = "r7_offload";
 static constexpr const char *CSV_PATH = "can_test.csv";
 static constexpr size_t CHUNK = 1024;
+
+static const char *json_value_(const char *json, const char *key) {
+  char quoted[40];
+  const size_t key_len = strlen(key);
+  if (key_len + 3 > sizeof(quoted)) return nullptr;
+  quoted[0] = '"';
+  memcpy(quoted + 1, key, key_len);
+  quoted[key_len + 1] = '"';
+  quoted[key_len + 2] = '\0';
+  const char *p = strstr(json, quoted);
+  if (p == nullptr) return nullptr;
+  p += key_len + 2;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+  if (*p++ != ':') return nullptr;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+  return p;
+}
+
+static bool verify_receipt_(const char *json, const char *expected_hash, uint32_t expected_rows) {
+  const char *committed = json_value_(json, "committed");
+  if (committed == nullptr || strncmp(committed, "true", 4) != 0 ||
+      (committed[4] != ',' && committed[4] != '}' && committed[4] != ' ')) return false;
+
+  const char *receipt = json_value_(json, "receipt");
+  if (receipt == nullptr || *receipt++ != '"') return false;
+  const char *receipt_end = strchr(receipt, '"');
+  if (receipt_end == nullptr || static_cast<size_t>(receipt_end - receipt) != strlen(expected_hash) ||
+      strncmp(receipt, expected_hash, strlen(expected_hash)) != 0) return false;
+
+  const char *records = json_value_(json, "can_records");
+  if (records == nullptr || *records < '0' || *records > '9') return false;
+  char *end = nullptr;
+  unsigned long value = strtoul(records, &end, 10);
+  if (end == records || (*end != ',' && *end != '}' && *end != ' ' && *end != '\r' && *end != '\n')) return false;
+  return value == expected_rows;
+}
 
 void R7Offload::dump_config() {
   ESP_LOGCONFIG(TAG, "R7 cooperative offload:");
@@ -148,19 +183,8 @@ void R7Offload::run_() {
   }
   response[response_len] = '\0';
   esp_http_client_close(client); esp_http_client_cleanup(client);
-  bool receipt_ok = false;
-  if (response_ok && response_len > 0) {
-    cJSON *root = cJSON_Parse(response);
-    if (root) {
-      cJSON *committed = cJSON_GetObjectItemCaseSensitive(root, "committed");
-      cJSON *receipt = cJSON_GetObjectItemCaseSensitive(root, "receipt");
-      cJSON *records = cJSON_GetObjectItemCaseSensitive(root, "can_records");
-      receipt_ok = cJSON_IsTrue(committed) && cJSON_IsString(receipt) &&
-        strcmp(receipt->valuestring, hex) == 0 && cJSON_IsNumber(records) &&
-        records->valuedouble == rows;
-      cJSON_Delete(root);
-    }
-  }
+  bool receipt_ok = response_ok && response_len > 0 &&
+                    verify_receipt_(response, hex, rows);
   if (!upload_ok || status != 200 || !receipt_ok) {
     ESP_LOGW(TAG, "Upload not verified (HTTP %d); retaining CSV for retry", status);
     return;
