@@ -32,22 +32,10 @@ async def to_code(config):
 @automation.register_action(
     "r7_offload.start",
     StartAction,
-    cv.Schema({
-        cv.GenerateID(): cv.use_id(R7Offload),
-        cv.Required("frames_seen"): cv.templatable(cv.uint32_t),
-        cv.Required("frames_queued"): cv.templatable(cv.uint32_t),
-        cv.Required("dropped_writes"): cv.templatable(cv.uint32_t),
-        cv.Required("capture_incomplete"): cv.templatable(cv.boolean),
-        cv.Required("counters_valid"): cv.templatable(cv.boolean),
-    }),
+    cv.Schema({cv.GenerateID(): cv.use_id(R7Offload)}),
     synchronous=True,
 )
 async def start_to_code(config, action_id, template_arg, args):
     var = cg.new_Pvariable(action_id, template_arg)
     await cg.register_parented(var, config[CONF_ID])
-    cg.add(var.set_frames_seen(await cg.templatable(config["frames_seen"], args, cg.uint32)))
-    cg.add(var.set_frames_queued(await cg.templatable(config["frames_queued"], args, cg.uint32)))
-    cg.add(var.set_dropped_writes(await cg.templatable(config["dropped_writes"], args, cg.uint32)))
-    cg.add(var.set_capture_incomplete(await cg.templatable(config["capture_incomplete"], args, cg.bool_)))
-    cg.add(var.set_counters_valid(await cg.templatable(config["counters_valid"], args, cg.bool_)))
     return var

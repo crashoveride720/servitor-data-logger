@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <sys/stat.h>
 #include <sys/unistd.h>
+#include <dirent.h>
+#include <algorithm>
 
 namespace esphome {
 namespace sd_spi_card {
@@ -330,6 +332,42 @@ size_t SDSPICard::file_size(const std::string &path) {
   const bool ok = stat(this->full_path_(path).c_str(), &st) == 0;
   this->unlock_();
   return ok ? (size_t) st.st_size : 0;
+}
+
+bool SDSPICard::file_exists(const std::string &path) {
+  if (!this->mounted_ || !this->lock_(1000)) return false;
+  struct stat st;
+  const bool ok = stat(this->full_path_(path).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+  this->unlock_();
+  return ok;
+}
+
+bool SDSPICard::create_empty_file(const std::string &path) {
+  if (!this->mounted_ || !this->lock_(1000)) return false;
+  const std::string full = this->full_path_(path);
+  FILE *f = fopen(full.c_str(), "wb");
+  const bool ok = f != nullptr && fclose(f) == 0;
+  this->unlock_();
+  if (!ok) ESP_LOGE(TAG, "Could not create ride file %s", full.c_str());
+  return ok;
+}
+
+std::vector<std::string> SDSPICard::list_csv_files() {
+  std::vector<std::string> files;
+  if (!this->mounted_ || !this->lock_(1000)) return files;
+  DIR *dir = opendir(this->mount_point_.c_str());
+  if (dir != nullptr) {
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != nullptr) {
+      const std::string name(entry->d_name);
+      if (name.size() > 4 && name.compare(name.size() - 4, 4, ".csv") == 0 &&
+          name.find('/') == std::string::npos) files.push_back(name);
+    }
+    closedir(dir);
+  }
+  this->unlock_();
+  std::sort(files.begin(), files.end());
+  return files;
 }
 
 FILE *SDSPICard::open_read_file(const std::string &path) {
