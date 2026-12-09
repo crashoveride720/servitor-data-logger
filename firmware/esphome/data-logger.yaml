@@ -690,7 +690,7 @@ button:
       sorting_weight: 15
 
   - platform: template
-    name: "Delete Oldest Pending Ride CSV"
+    name: "Delete Pending Ride CSV"
     icon: mdi:delete-alert
     on_press:
       - lambda: |-
