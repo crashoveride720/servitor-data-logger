@@ -685,8 +685,8 @@ button:
             - lambda: id(offload_after_stop) = false;
             - script.execute: offload_ride
     web_server:
-      sorting_group_id: logger_group_controls
-      sorting_weight: 12
+      sorting_group_id: logger_group_can
+      sorting_weight: 120
 
   - platform: template
     name: "Offload Ride Now"
@@ -718,23 +718,6 @@ button:
     web_server:
       sorting_group_id: logger_group_controls
       sorting_weight: 20
-
-  # CAN TRANSMIT TEST
-
-  - platform: template
-    name: "CAN Test Packet"
-    icon: mdi:car-connected
-    on_press:
-      - logger.log:
-          format: "CAN TEST: Sending ID 0x123, DATA DE AD BE EF"
-          level: INFO
-      - canbus.send:
-          canbus_id: datalogger_can
-          can_id: 0x123
-          data: [0xDE, 0xAD, 0xBE, 0xEF]
-    web_server:
-      sorting_group_id: logger_group_can
-      sorting_weight: 120
 
   # SD CARD WRITE TEST
 
