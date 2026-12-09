@@ -250,10 +250,10 @@ void SDSPICard::service_queue_() {
       }
 
       if (write_ok) {
-        this->successful_writes_.fetch_add(batch_count);
+        this->successful_writes_.fetch_add(1);
       } else {
         this->dropped_.fetch_add(batch_count);
-        this->failed_writes_.fetch_add(batch_count);
+        this->failed_writes_.fetch_add(1);
       }
       this->pending_writes_.fetch_sub(batch_count);
       continue;
