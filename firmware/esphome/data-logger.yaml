@@ -555,13 +555,11 @@ binary_sensor:
 
 # GPIO5 SINGLE RED STATUS LED
 
-switch:
-  - platform: gpio
-    id: status_led
-    name: "Logger Status LED"
+output:
+  - platform: ledc
+    id: status_led_pwm
     pin: GPIO5
-    internal: true
-    restore_mode: ALWAYS_OFF
+    frequency: 1000Hz
 
 # GPIO48 UUID LED - UNCHANGED
 
@@ -585,6 +583,22 @@ light:
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
+
+number:
+  - platform: template
+    name: "Status LED Brightness"
+    id: status_led_brightness
+    icon: mdi:brightness-6
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 5
 
 button:
 
@@ -781,19 +795,22 @@ interval:
       - lambda: |-
           const uint32_t now = millis();
 
+          // Apply the user-selected brightness without changing LED timing.
+          const float brightness = id(status_led_brightness).state / 100.0f;
+
           // SD unavailable: slow 1 Hz warning blink.
           if (!id(sd)->is_mounted()) {
             if ((now % 1000U) < 500U) {
-              id(status_led).turn_on();
+              id(status_led_pwm).set_level(brightness);
             } else {
-              id(status_led).turn_off();
+              id(status_led_pwm).set_level(0.0f);
             }
             return;
           }
 
           // Idle: LED off.
           if (!id(recording_active)) {
-            id(status_led).turn_off();
+            id(status_led_pwm).set_level(0.0f);
             return;
           }
 
@@ -801,7 +818,7 @@ interval:
           // solid ON.
           if (!id(can_frame_seen_this_ride) ||
               (uint32_t)(now - id(last_can_frame_ms)) >= 500U) {
-            id(status_led).turn_on();
+            id(status_led_pwm).set_level(brightness);
             return;
           }
 
@@ -809,9 +826,9 @@ interval:
           // or restarting a script for every received frame.
           const uint32_t phase = (uint32_t)(now - id(last_can_frame_ms)) % 100U;
           if (phase < 35U) {
-            id(status_led).turn_on();
+            id(status_led_pwm).set_level(brightness);
           } else {
-            id(status_led).turn_off();
+            id(status_led_pwm).set_level(0.0f);
           }
 
 # ============================================================
