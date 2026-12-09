@@ -346,7 +346,9 @@ sensor:
   - platform: template
     name: "Recording CSV Size"
     id: recording_csv_size
-    lambda: return (float) (id(active_ride_path).empty() ? 0 : id(sd)->file_size(id(active_ride_path)));
+    lambda: |-
+      if (id(active_ride_path).empty()) return 0.0f;
+      return (float) id(sd)->file_size(id(active_ride_path));
     update_interval: 5s
     accuracy_decimals: 0
     unit_of_measurement: "B"
