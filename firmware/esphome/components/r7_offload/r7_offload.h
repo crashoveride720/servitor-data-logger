@@ -1,6 +1,7 @@
 #pragma once
 #ifdef USE_ESP32
 #include "esphome/core/component.h"
+#include "esphome/core/automation.h"
 #include "esphome/components/sd_spi_card/sd_spi_card.h"
 #include <string>
 #include <atomic>
@@ -24,6 +25,10 @@ class R7Offload : public Component {
   sd_spi_card::SDSPICard *sd_{nullptr};
   std::string url_base_, token_;
   std::atomic<bool> busy_{false};
+};
+template<typename... Ts> class StartAction : public Action<Ts...>, public Parented<R7Offload> {
+ public:
+  void play(const Ts &...x) override { this->parent_->start(); }
 };
 }}
 #endif
