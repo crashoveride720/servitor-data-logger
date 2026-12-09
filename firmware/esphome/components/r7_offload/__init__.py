@@ -40,6 +40,7 @@ async def to_code(config):
         cv.Required("capture_incomplete"): cv.templatable(cv.boolean),
         cv.Required("counters_valid"): cv.templatable(cv.boolean),
     }),
+    synchronous=True,
 )
 async def start_to_code(config, action_id, template_arg, args):
     var = cg.new_Pvariable(action_id, template_arg)

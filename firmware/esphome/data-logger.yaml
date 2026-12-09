@@ -118,7 +118,7 @@ sd_spi_card:
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 4000
-  queue_depth: 16
+  queue_depth: 64
 
   total_space:
     name: "SD Total Space"
@@ -134,9 +134,9 @@ sd_spi_card:
 # ============================================================
 
 logger:
-  level: DEBUG
+  level: INFO
   logs:
-    sd_spi_card: DEBUG
+    sd_spi_card: INFO
 
 debug:
   update_interval: 30s
@@ -165,7 +165,6 @@ json:
 
 ota:
   - platform: esphome
-    password: !secret data_logger__ota_password
     allow_partition_access: true
 
 # ============================================================
@@ -201,7 +200,7 @@ syslog:
   udp_id: syslog_udp
   time_id: syslog_time
   port: 514
-  level: DEBUG
+  level: INFO
   strip: true
 
 # ============================================================
@@ -319,8 +318,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 90
+      sorting_group_id: logger_group_can
+      sorting_weight: 20
 
   - platform: template
     name: "SD Test File Size"
@@ -332,8 +331,8 @@ sensor:
     unit_of_measurement: "B"
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 100
+      sorting_group_id: logger_group_can
+      sorting_weight: 30
 
   - platform: template
     name: "Recording CSV Size"
@@ -344,8 +343,8 @@ sensor:
     unit_of_measurement: "B"
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 105
+      sorting_group_id: logger_group_can
+      sorting_weight: 40
 
   - platform: template
     name: "SD Pending Writes"
@@ -355,8 +354,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 110
+      sorting_group_id: logger_group_can
+      sorting_weight: 50
 
   - platform: template
     name: "SD Queue High Water"
@@ -366,8 +365,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 115
+      sorting_group_id: logger_group_can
+      sorting_weight: 60
 
   - platform: template
     name: "SD Physical Writes Successful"
@@ -377,8 +376,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 120
+      sorting_group_id: logger_group_can
+      sorting_weight: 70
 
   - platform: template
     name: "SD Physical Writes Failed"
@@ -388,8 +387,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 125
+      sorting_group_id: logger_group_can
+      sorting_weight: 80
 
   - platform: template
     name: "Ride Frames Received"
@@ -400,7 +399,7 @@ sensor:
     entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 30
+      sorting_weight: 90
 
   - platform: template
     name: "Ride Frames Queued"
@@ -411,7 +410,7 @@ sensor:
     entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 40
+      sorting_weight: 100
 
 # ============================================================
 # TEXT SENSORS
@@ -496,7 +495,7 @@ binary_sensor:
       return id(sd)->is_mounted();
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
+      sorting_group_id: logger_group_can
       sorting_weight: 110
 
   # PHYSICAL RECORDING BUTTON
@@ -584,7 +583,6 @@ light:
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
-
 
 number:
   - platform: template
@@ -713,7 +711,7 @@ button:
           data: [0xDE, 0xAD, 0xBE, 0xEF]
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 20
+      sorting_weight: 120
 
   # SD CARD WRITE TEST
 
@@ -888,6 +886,10 @@ web_server:
       name: "💾 MEMORY"
       sorting_weight: 20
 
+    - id: logger_group_can
+      name: "🚗 CAN TESTING"
+      sorting_weight: 25
+
     - id: logger_group_network
       name: "📡 NETWORK"
       sorting_weight: 30
@@ -904,9 +906,6 @@ web_server:
       name: "📋 FIRMWARE / DEBUG"
       sorting_weight: 60
 
-    - id: logger_group_can
-      name: "🚗 CAN BUS"
-      sorting_weight: 70
 
 # ============================================================
 # SAFE MODE
@@ -927,9 +926,68 @@ canbus:
     can_id: 0x123
     bit_rate: 500kbps
     mode: NO_ACK
+    rx_queue_len: 128
+    max_frames_per_loop: 200
 
     on_frame:
-      - can_id: 0x123
+      # Capture every standard 11-bit CAN identifier.
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: false
+        then:
+          - lambda: |-
+              // Track CAN activity for the status LED without launching a script.
+              if (id(recording_active)) {
+                id(can_frame_seen_this_ride) = true;
+                id(last_can_frame_ms) = millis();
+              }
+
+              // Always count received CAN frames.
+              id(can_rx_frames).publish_state(
+                id(can_rx_frames).state + 1
+              );
+
+              // Only write frames while manual recording is active.
+              if (!id(recording_active)) {
+                return;
+              }
+
+              id(ride_frames_seen)++;
+
+              if (!id(sd)->is_mounted()) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD card not mounted; frame not saved");
+                return;
+              }
+
+              char line[96];
+              int pos = snprintf(
+                line, sizeof(line),
+                "%lu,0x%03lX,%u,",
+                (unsigned long) millis(),
+                (unsigned long) can_id,
+                (unsigned int) x.size()
+              );
+
+              for (size_t i = 0; i < x.size(); i++) {
+                pos += snprintf(
+                  line + pos, sizeof(line) - pos,
+                  "%02X", x[i]
+                );
+              }
+              line[pos++] = '\n';
+              line[pos] = '\0';
+
+              if (!id(sd)->append_file("can_test.csv", std::string(line, pos))) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD queue rejected CAN frame");
+              } else {
+                id(ride_frames_queued)++;
+              }
+      # Capture every extended 29-bit CAN identifier.
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: true
         then:
           - lambda: |-
               // Track CAN activity for the status LED without launching a script.

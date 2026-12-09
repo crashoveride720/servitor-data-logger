@@ -183,3 +183,105 @@ Exact start timestamps for the 30-minute and one-hour runs were not captured in 
 The earlier bench receive-and-record test used standard CAN ID 0x123, DLC 4, and two complete 50-frame changing-payload sequences plus 32 earlier records. The read-back CSV contained 132 records. This earlier test remains useful historical evidence but is superseded in scale by the December 8 endurance results.
 
 The separate Historian CAN transmit test reported error-passive and BUS OFF. That fault remains an isolated Historian hardware/connection investigation and does not invalidate the successful Data Logger receive-path tests.
+
+
+## December 9, 2026 — 20,000-frame mixed/random traffic stress test
+
+**Result: PASS — end-to-end capture, SD persistence, server commit, receipt verification, and post-receipt deletion.**
+
+This is the first documented 20,000-frame mixed/random-traffic run on the `esp32-s3-offload-fix` branch. Unlike the earlier fixed-ID/fixed-payload endurance runs, this test used the Python CAN traffic generator's `mixed` profile to vary the synthetic traffic.
+
+### Branch and firmware under test
+
+- Repository: `crashoveride720/servitor-data-logger`
+- Branch: `esp32-s3-offload-fix`
+- Firmware configuration: `firmware/esphome/data-logger.yaml`
+- Logging configuration: global ESPHome logger `INFO`, SD component logger `INFO`, syslog `INFO`.
+- Logging change commit: `c33b913a59a65925b5632fb76e26b2580583ef16` (`Reduce logger verbosity for CAN stress testing`).
+- Device-reported ESPHome version: 2026.11.2.
+- The INFO firmware was built and flashed by the user using the existing ESPHome workflow. This test result is a report of the physical-device run, not an independently reproduced build by CI.
+
+### Test equipment and setup
+
+- Logger: ESP32-S3 data logger board, 16 MB flash and octal PSRAM, running the Servitor Data Logger firmware.
+- CAN interface/transmitter: Waveshare USB-to-CAN Adapter Model A (STM32-based), connected to the test host over USB serial as `/dev/ttyUSB0`.
+- Host-side transmitter utility: `can_traffic_generator.py`, using the adapter's serial interface.
+- CAN bitrate: 500 kbps.
+- Bus mode on the logger: ESP32 CAN `NO_ACK`; logger receive queue configured at 128 entries and `max_frames_per_loop: 200`.
+- SD interface: SPI microSD; firmware configuration at the time of this test used `queue_depth: 64`.
+- Test was synthetic bench traffic. No motorcycle was connected and no live Yamaha R7 traffic was decoded.
+
+### Traffic generator command
+
+The 20,000-frame mixed-profile run used:
+
+```bash
+python3 can_traffic_generator.py \
+  --transmit \
+  --device /dev/ttyUSB0 \
+  --bitrate 500000 \
+  --profile mixed \
+  --count 20000 \
+  --seed 1234
+```
+
+Generator-reported completion:
+- Transmissions requested/completed: 20,000.
+- Generator errors: 0.
+- Elapsed time: 961.4 seconds.
+- Average reported rate: 20.80 frames/second.
+- Traffic profile: `mixed`, seed `1234`; variable synthetic traffic rather than a single fixed test frame.
+
+The generator's completed transmission count is not, by itself, proof of logger reception. Logger counters and server row count were checked separately.
+
+### Device-side results
+
+| Diagnostic | Final result |
+|---|---:|
+| Ride Frames Received | 20,000 |
+| Ride Frames Queued | 20,000 |
+| SD Dropped Writes | 0 |
+| SD Pending Writes after drain | 0 |
+| SD Queue High Water | 22 of 64 |
+| SD Physical Writes Failed | 0 |
+| SD Physical Writes Successful | 4,985 operations |
+| Recording CSV Size before offload | 502,177 bytes |
+| Internal temperature at final screenshot | 35.8 °C |
+| Loop Time at final screenshot | 31 ms |
+| Device watchdog crash/reboot during this run | None reported |
+
+The SD physical-writes-successful value is an operation counter, not a one-to-one CAN record count. It can include file operations and batching behavior. It must not be interpreted as the number of CAN records written.
+
+Some long-operation warnings were observed during the run, including CAN component operation durations of 82, 346, 373, 471, and 809 ms. A later debug-component warning reported 54 ms. The final dashboard snapshot showed a 31 ms loop time after traffic completed. The test passed without a watchdog reset, but the transient loop-latency warnings remain a performance observation for future testing.
+
+### Server-side commit and integrity receipt
+
+The dashboard showed the new ride at the top of the recent-rides list:
+
+- Ride ID: `r7-975c11b6d1c8270a83e5ab6c7d9802959c9648c8798f44845eaa60ccefc65214`
+- Server CAN records: 20,000.
+- Server-reported file size: 490.4 KB.
+- SHA-256: `975c11b6d1c8270a83e5ab6c7d9802959c9648c8798f44845eaa60ccefc65214`
+- Server commit timestamp: 2026-12-09 11:24:47 AM.
+
+ESPHome log sequence:
+1. 11:24:34 — remote recording stopped; offload queued.
+2. 11:24:37 — offload worker started; ESPHome loop remained available.
+3. 11:24:49 — server receipt verified for the ride ID above; CSV deletion requested.
+4. 11:24:49 — CSV deletion confirmed after verified server receipt.
+
+The server reported exactly 20,000 CAN records, matching both the device's received and queued counters. The server's SHA-256 is also the ride identifier. The device log explicitly confirms receipt verification and subsequent local CSV deletion.
+
+### Findings
+
+1. **Mixed/random synthetic traffic passed at 20,000 transmissions.** The logger's ride-received and ride-queued counters both reached 20,000.
+2. **No SD enqueue drops or physical write failures were reported.** Pending writes returned to zero after recording.
+3. **The configured 64-entry SD queue had headroom.** Its high-water mark was 22, not the full 64.
+4. **The prior watchdog failure did not recur during this run.** The firmware was using INFO rather than DEBUG logging. This is strong evidence that reducing log verbosity improved stability under this workload, but one successful run does not prove logging verbosity was the sole cause.
+5. **Transient loop delays remain.** The long-operation warnings show that the system can experience substantial loop stalls even when the final frame and storage counts reconcile. These should be tracked in additional stress runs; they do not negate the verified result of this run.
+6. **The end-to-end integrity path passed.** The server committed 20,000 rows, returned a verifiable receipt, and the device deleted the CSV only after receipt verification.
+7. **This validates the synthetic bench pipeline, not vehicle integration.** It does not establish real-bike CAN decoding, connector pinout, electrical compatibility, vibration tolerance, or road-use readiness.
+
+### Evidence and limitations for this run
+
+The result is based on the supplied generator completion output, ESPHome dashboard screenshot, ESPHome log excerpt, and server recent-rides dashboard screenshot from December 9, 2026. The raw CSV was deleted from the logger after the verified server receipt, in accordance with the configured retention behavior; it was not committed to the repository. The host-side generator source itself was not added or modified by this documentation update.
