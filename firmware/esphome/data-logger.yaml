@@ -572,14 +572,15 @@ light:
     chipset: ws2812
     channel_colors: GRB
     color_correct: [50%, 0%, 50%]
-    restore_mode: ALWAYS_OFF
-    default_transition_length: 0s
     initial_state:
-      state: true
+      state: false
       red: 50%
       green: 0%
       blue: 50%
       brightness: 50%
+    restore_state:
+      state: OFF
+    default_transition_length: 0s
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
