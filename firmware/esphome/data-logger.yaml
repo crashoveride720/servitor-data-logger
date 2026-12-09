@@ -134,9 +134,9 @@ sd_spi_card:
 # ============================================================
 
 logger:
-  level: INFO
+  level: DEBUG
   logs:
-    sd_spi_card: INFO
+    sd_spi_card: DEBUG
 
 debug:
   update_interval: 30s
@@ -166,6 +166,8 @@ json:
 ota:
   - platform: esphome
     password: !secret data_logger__ota_password
+    encryption:
+      key: !secret data_logger__ota_encryption_key
     allow_partition_access: true
 
 # ============================================================
@@ -574,12 +576,6 @@ light:
     color_correct: [50%, 0%, 50%]
     restore_mode: ALWAYS_OFF
     default_transition_length: 0s
-    initial_state:
-      state: true
-      red: 50%
-      green: 0%
-      blue: 50%
-      brightness: 50%
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
