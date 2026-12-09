@@ -134,9 +134,9 @@ sd_spi_card:
 # ============================================================
 
 logger:
-  level: DEBUG
+  level: INFO
   logs:
-    sd_spi_card: DEBUG
+    sd_spi_card: INFO
 
 debug:
   update_interval: 30s
@@ -202,7 +202,7 @@ syslog:
   udp_id: syslog_udp
   time_id: syslog_time
   port: 514
-  level: DEBUG
+  level: INFO
   strip: true
 
 # ============================================================
