@@ -531,6 +531,10 @@ binary_sensor:
             else:
               - lambda: |-
                   if (!id(recording_active)) {
+                    if (id(ride_offloader)->is_busy()) {
+                      ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
+                      return;
+                    }
                     std::string candidate;
                     uint32_t suffix = 0;
                     do {
@@ -642,6 +646,10 @@ button:
           else:
             - lambda: |-
                   if (!id(recording_active)) {
+                    if (id(ride_offloader)->is_busy()) {
+                      ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
+                      return;
+                    }
                   std::string candidate;
                   uint32_t suffix = 0;
                   do {
@@ -871,8 +879,12 @@ script:
               - wifi.connected:
           then:
             - delay: 3s
-            - r7_offload.start:
-                id: ride_offloader
+            - if:
+                condition:
+                  lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
+                then:
+                  - r7_offload.start:
+                      id: ride_offloader
 
       - if:
           condition:
