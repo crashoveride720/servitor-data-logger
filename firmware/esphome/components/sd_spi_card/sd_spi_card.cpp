@@ -321,6 +321,7 @@ std::string SDSPICard::full_path_(const std::string &path) const {
 }
 
 size_t SDSPICard::file_size(const std::string &path) {
+  if (path.empty()) return 0;
   if (!this->mounted_)
     return 0;
   // Short timeout — this is usually called from a lambda on the main loop.
