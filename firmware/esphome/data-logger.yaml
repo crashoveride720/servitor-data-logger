@@ -645,22 +645,22 @@ button:
                 format: "REMOTE RECORDING: Cannot start; SD card unavailable"
           else:
             - lambda: |-
-                  if (!id(recording_active)) {
-                    if (id(ride_offloader)->is_busy()) {
-                      ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
-                      return;
-                    }
+                if (!id(recording_active)) {
+                  if (id(ride_offloader)->is_busy()) {
+                    ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
+                    return;
+                  }
                   std::string candidate;
                   uint32_t suffix = 0;
                   do {
-                  char name[64];
-                  snprintf(name, sizeof(name), "ride_%010lu_%03lu.csv",
-                           (unsigned long) millis(), (unsigned long) suffix++);
-                  candidate = name;
+                    char name[64];
+                    snprintf(name, sizeof(name), "ride_%010lu_%03lu.csv",
+                             (unsigned long) millis(), (unsigned long) suffix++);
+                    candidate = name;
                   } while (id(sd)->file_exists(candidate) && suffix < 1000);
                   if (id(sd)->file_exists(candidate) || !id(sd)->create_empty_file(candidate)) {
-                  ESP_LOGE("LOGGER", "Could not create a unique ride CSV; recording not started");
-                  return;
+                    ESP_LOGE("LOGGER", "Could not create a unique ride CSV; recording not started");
+                    return;
                   }
                   id(active_ride_path) = candidate;
                   id(ride_frames_seen) = 0;
@@ -672,12 +672,12 @@ button:
                   id(last_can_frame_ms) = 0;
                   id(recording_active) = true;
                   ESP_LOGI("LOGGER", "REMOTE RECORDING STARTED: %s", id(active_ride_path).c_str());
-                  } else {
+                } else {
                   id(recording_active) = false;
                   id(offload_after_stop) = true;
                   ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED: %s", id(active_ride_path).c_str());
                   id(active_ride_path).clear();
-                  }
+                }
       - if:
           condition:
             lambda: return id(offload_after_stop);
