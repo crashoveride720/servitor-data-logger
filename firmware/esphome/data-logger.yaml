@@ -690,36 +690,23 @@ button:
       sorting_weight: 15
 
   - platform: template
-    name: "Delete Pending Ride CSV"
+    name: "Delete Oldest Pending Ride CSV"
     icon: mdi:delete-alert
     on_press:
-      - if:
-          condition:
-            lambda: return !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted() && id(sd)->file_size("can_test.csv") > 0;
-          then:
-            - logger.log:
-                format: "MANUAL CLEANUP: Deleting pending can_test.csv from SD card"
-                level: WARN
-            - sd_spi_card.delete_file:
-                id: sd
-                path: "can_test.csv"
-            - delay: 1s
-            - lambda: |-
-                if (id(sd)->file_size("can_test.csv") == 0) {
-                  id(offload_delete_ready) = false;
-                  id(ride_frames_seen) = 0;
-                  id(ride_frames_queued) = 0;
-                  id(ride_capture_incomplete) = false;
-                  id(ride_capture_counters_valid) = false;
-                  id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
-                  ESP_LOGW("LOGGER", "Manual cleanup confirmed; can_test.csv was removed");
-                } else {
-                  ESP_LOGE("LOGGER", "Manual cleanup failed; can_test.csv is still present");
-                }
-          else:
-            - logger.log:
-                format: "MANUAL CLEANUP BLOCKED: recording active, SD unavailable, or no pending CSV"
-                level: WARN
+      - lambda: |-
+          if (id(recording_active) || id(ride_offloader)->is_busy() || !id(sd)->is_mounted()) {
+            ESP_LOGW("LOGGER", "MANUAL CLEANUP BLOCKED: recording active, offloader busy, or SD unavailable");
+            return;
+          }
+          auto files = id(sd)->list_csv_files();
+          for (const auto &path : files) {
+            if (path == id(active_ride_path)) continue;
+            if (id(sd)->delete_file(path)) {
+              ESP_LOGW("LOGGER", "MANUAL CLEANUP: queued deletion of %s", path.c_str());
+              return;
+            }
+          }
+          ESP_LOGW("LOGGER", "MANUAL CLEANUP: no pending ride CSV found");
     web_server:
       sorting_group_id: logger_group_controls
       sorting_weight: 20
@@ -816,6 +803,16 @@ button:
 # ============================================================
 # STATUS LED BEHAVIOR
 # ============================================================
+
+  - interval: 5min
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - lambda: return !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted();
+          then:
+            - script.execute: offload_ride
 
 interval:
   - interval: 50ms
@@ -1054,7 +1051,7 @@ canbus:
               line[pos++] = '\n';
               line[pos] = '\0';
 
-              if (!id(sd)->append_file("can_test.csv", std::string(line, pos))) {
+              if (!id(sd)->append_file(id(active_ride_path), std::string(line, pos))) {
                 id(ride_capture_incomplete) = true;
                 ESP_LOGE("CAN", "SD queue rejected CAN frame");
               } else {
