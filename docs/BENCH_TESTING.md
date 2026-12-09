@@ -2,51 +2,69 @@
 
 ## Current status
 
-**Bench recording/offload pipeline: PASS through an approximately one-hour, 18,000-frame synthetic CAN endurance test on 2026-12-08.**
+**Bench acquisition and delivery pipeline: PASS — validated through a 20,000-frame mixed/random synthetic CAN stress test and a separate four-ride queue/recovery test on 2026-12-09.**
 
-These tests validate synthetic CAN receive, asynchronous microSD recording, CSV generation, Wi-Fi upload, server ingestion, receipt verification, and post-receipt local-file deletion. They do not validate Yamaha R7 connector pinout, vehicle electrical compatibility, live-bike CAN traffic, vibration, motorcycle power transients, or road-use reliability. Enclosure fitment and motorcycle connector pinning remain outstanding.
+The validated pipeline includes CAN reception, asynchronous microSD recording, multiple independent ride files, sequential offload, Wi-Fi upload, server ingestion, SHA-256 receipt verification, and local-file deletion only after the server receipt is verified. An interrupted recording was also recovered after a software-initiated reboot.
 
-Test date: 2026-12-08 (Phoenix local time in supplied device/server evidence)  
-Firmware reported by device: ESPHome 2026.11.2  
-Controller: ESP32-S3, 16 MB flash, octal PSRAM  
-CAN bitrate: 500 kbps  
-CAN frame: standard ID 0x123, DLC 8 for the December 8 endurance runs  
-Transmitter: Waveshare USB-CAN Adapter Model A using canusb over /dev/ttyUSB0  
-Logger address: 192.168.0.41  
-Offload endpoint: http://192.168.0.12:8090/api/v1/rides
+These are bench results using synthetic CAN traffic. They do **not** establish Yamaha R7 CAN decoding, motorcycle connector pinout, vehicle electrical compatibility, hard-power-loss recovery, vibration tolerance, or road-use reliability. Physical motorcycle integration remains the next major validation phase.
 
-## Repeatable test setup and procedure
+### Latest validated results
 
-The Waveshare USB-CAN adapter injected synthetic standard CAN frames onto the bench bus. The Data Logger received ID 0x123 at 500 kbps and appended frames only while manual recording was active.
+| Test | Date | Result | Key evidence |
+|---|---|---|---|
+| Mixed/random traffic stress test | 2026-12-09 | PASS | 20,000 received, 20,000 queued, 20,000 committed; zero SD dropped writes and zero physical write failures |
+| Multi-ride and interrupted-recording recovery | 2026-12-09 | PASS | Four independent files; 9,133 records committed; all four receipts verified before local deletion |
+| Fixed-pattern endurance test | 2026-12-08 | PASS | 18,000 records committed during approximately one-hour synthetic bench run |
 
-One-hour test command:
+The two December 9 tests are separate tests and their record counts must not be combined as one run. Detailed procedures, diagnostics, evidence, and limitations are recorded in the dated sections below.
 
-    /home/cyrus/USB-CAN-A/canusb -d /dev/ttyUSB0 -s 500000 -i 123 -j 1122334455667788 -n 18000 -g 200 -m 2
+## Current recording and offload behavior
 
-Command arguments:
-- -d /dev/ttyUSB0: USB-CAN serial device.
-- -s 500000: 500 kbps bitrate.
-- -i 123: standard CAN ID 0x123.
-- -j 1122334455667788: eight-byte test payload.
-- -n 18000: send 18,000 frames.
-- -g 200: configured 200 ms inter-frame gap in the tested command.
-- -m 2: adapter utility mode used for these tests.
+The current implementation supports multiple independent recordings on the microSD card:
 
-At a 200 ms gap, the nominal rate is 5 frames/second, or 300 frames/minute. This predicts 9,000 frames in 30 minutes and 18,000 in 60 minutes. The observed server record counts matched those targets. The interval interpretation is based on observed behavior with this command; confirm against the adapter utility documentation if using different tool versions.
+- Starting a recording creates a uniquely named CSV file; the naming format is `ride_<millis>_<suffix>.csv`.
+- Only one recording can be active at a time.
+- Stopping a recording finalizes that file. A later recording creates a separate file rather than overwriting a pending recording.
+- Multiple pending CSV files can remain on the card.
+- The offload worker processes pending files sequentially.
+- A failed upload or unverified receipt leaves the local file available for retry.
+- A local file is deleted only after the server receipt has been verified.
+- An interrupted recording was recovered after a software-initiated restart. Hard power-loss recovery has not yet been tested.
 
-Procedure:
-1. Confirm the previous ride was committed and its local CSV removed.
-2. Reboot before the test if a clean diagnostic baseline is desired. Reboot resets cumulative-since-boot counters; it is not required for recording operation.
-3. Wait for Wi-Fi and SD mount. Confirm SD Card Mounted is ON, SD Pending Writes is 0, and Recording CSV Size is 0 B.
-4. Note diagnostic baselines.
-5. Press Remote Recording Toggle to start recording.
-6. Run the selected canusb command.
-7. Allow the injector to finish, then press Remote Recording Toggle to stop recording.
-8. Allow the offload worker to drain SD writes, hash the CSV, upload it, and validate the server receipt.
-9. Confirm receipt verification and deletion of /sdcard/can_test.csv.
-10. Check the server record for frame count, file size, and SHA-256.
+The production working firmware retains automatic offload after Wi-Fi connection, periodic retry while connected, automatic offload after stopping a ride when connected, and the manual **Offload Ride Now** control.
 
-The firmware blocks starting a new recording while an earlier can_test.csv remains pending. Do not manually delete a pending ride unless intentionally discarding it.
+## Current bench setup reference
+
+The December 9, 20,000-frame test used the following bench configuration:
+
+- Controller: ESP32-S3, 16 MB flash, octal PSRAM.
+- Firmware environment: ESPHome 2026.11.2 with ESP-IDF.
+- CAN bitrate: 500 kbps.
+- CAN interface: Waveshare USB-to-CAN Adapter Model A.
+- Traffic source: host-side `can_traffic_generator.py`, using the `mixed` profile and seed `1234`.
+- Logger receive queue: 128 entries; `max_frames_per_loop`: 200.
+- SD work queue depth for that run: 64.
+- Logger static IP: `192.168.0.41`.
+- Offload endpoint: `http://192.168.0.12:8090/api/v1/rides`.
+
+These are the settings reported for that specific test, not a guarantee that every branch or later firmware build uses identical values. The dated test section below records the exact command and measured results.
+
+## General bench validation procedure
+
+1. Confirm the logger boots, Wi-Fi connects, and the SD card mounts.
+2. Confirm no recording is unexpectedly active and review the current SD pending-write and recording diagnostics.
+3. Start a recording using the physical button or the Remote Recording Toggle.
+4. Generate or observe the intended CAN traffic. For synthetic tests, record the generator profile, frame count, bitrate, and seed so the run is reproducible.
+5. Stop the recording and allow the asynchronous SD writer to drain.
+6. If testing multiple pending files, create additional recordings without deleting earlier pending files.
+7. Invoke manual offload or allow the configured automatic trigger to start the offload worker.
+8. Verify each server commit and matching integrity receipt. Confirm the device reports local deletion only after receipt verification.
+9. Reconcile device received/queued counters with server record counts and review dropped-write, physical-write-failure, and pending-write diagnostics.
+10. If testing recovery, record the interruption method precisely. A software restart is not equivalent to sudden power removal.
+
+Do not manually delete a pending ride unless intentionally discarding that recording. A file that has not received a verified server receipt is the remaining local copy.
+
+---
 
 ## December 8, 2026 results
 
