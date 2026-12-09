@@ -320,8 +320,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 90
+      sorting_group_id: logger_group_can
+      sorting_weight: 10
 
   - platform: template
     name: "SD Test File Size"
@@ -333,8 +333,8 @@ sensor:
     unit_of_measurement: "B"
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 100
+      sorting_group_id: logger_group_can
+      sorting_weight: 20
 
   - platform: template
     name: "Recording CSV Size"
@@ -345,8 +345,8 @@ sensor:
     unit_of_measurement: "B"
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 105
+      sorting_group_id: logger_group_can
+      sorting_weight: 30
 
   - platform: template
     name: "SD Pending Writes"
@@ -356,8 +356,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 110
+      sorting_group_id: logger_group_can
+      sorting_weight: 40
 
   - platform: template
     name: "SD Queue High Water"
@@ -367,8 +367,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 115
+      sorting_group_id: logger_group_can
+      sorting_weight: 50
 
   - platform: template
     name: "SD Physical Writes Successful"
@@ -378,8 +378,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 120
+      sorting_group_id: logger_group_can
+      sorting_weight: 60
 
   - platform: template
     name: "SD Physical Writes Failed"
@@ -389,8 +389,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 125
+      sorting_group_id: logger_group_can
+      sorting_weight: 70
 
   - platform: template
     name: "Ride Frames Received"
@@ -401,7 +401,7 @@ sensor:
     entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 30
+      sorting_weight: 80
 
   - platform: template
     name: "Ride Frames Queued"
@@ -412,7 +412,7 @@ sensor:
     entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 40
+      sorting_weight: 90
 
 # ============================================================
 # TEXT SENSORS
@@ -497,8 +497,8 @@ binary_sensor:
       return id(sd)->is_mounted();
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 110
+      sorting_group_id: logger_group_can
+      sorting_weight: 100
 
   # PHYSICAL RECORDING BUTTON
 
@@ -889,7 +889,7 @@ web_server:
       sorting_weight: 20
 
     - id: logger_group_can
-      name: "🚗 CAN BUS"
+      name: "🚗 CAN TESTING"
       sorting_weight: 25
 
     - id: logger_group_network
