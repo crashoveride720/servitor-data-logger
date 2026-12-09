@@ -910,7 +910,64 @@ canbus:
     mode: NO_ACK
 
     on_frame:
-      - can_id: 0x123
+      # Capture every standard 11-bit CAN identifier.
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: false
+        then:
+          - lambda: |-
+              // Track CAN activity for the status LED without launching a script.
+              if (id(recording_active)) {
+                id(can_frame_seen_this_ride) = true;
+                id(last_can_frame_ms) = millis();
+              }
+
+              // Always count received CAN frames.
+              id(can_rx_frames).publish_state(
+                id(can_rx_frames).state + 1
+              );
+
+              // Only write frames while manual recording is active.
+              if (!id(recording_active)) {
+                return;
+              }
+
+              id(ride_frames_seen)++;
+
+              if (!id(sd)->is_mounted()) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD card not mounted; frame not saved");
+                return;
+              }
+
+              char line[96];
+              int pos = snprintf(
+                line, sizeof(line),
+                "%lu,0x%03lX,%u,",
+                (unsigned long) millis(),
+                (unsigned long) can_id,
+                (unsigned int) x.size()
+              );
+
+              for (size_t i = 0; i < x.size(); i++) {
+                pos += snprintf(
+                  line + pos, sizeof(line) - pos,
+                  "%02X", x[i]
+                );
+              }
+              line[pos++] = '\n';
+              line[pos] = '\0';
+
+              if (!id(sd)->append_file("can_test.csv", std::string(line, pos))) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD queue rejected CAN frame");
+              } else {
+                id(ride_frames_queued)++;
+              }
+      # Capture every extended 29-bit CAN identifier.
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: true
         then:
           - lambda: |-
               // Track CAN activity for the status LED without launching a script.
