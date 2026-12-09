@@ -40,7 +40,7 @@ void SDSPICard::setup() {
     return;
   }
 
-  // 4 kB stack: FATFS plus stdio needs more than the default.
+  // 6 kB stack: FATFS plus stdio and batched append buffer.
   BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 6144, this,
                               tskIDLE_PRIORITY + 1, &this->writer_task_);
   if (ok != pdPASS) {
@@ -220,9 +220,11 @@ void SDSPICard::service_queue_() {
           break;
         if (next.mode != WriteMode::APPEND || strcmp(next.path, req.path) != 0)
           break;
-        if (xQueueReceive(this->queue_, &next, 0) != pdTRUE)
-          break;
+        // Check capacity before removing the request. If it cannot fit,
+        // leave it queued for the next writer iteration.
         if (batch_len + next.len > sizeof(batch))
+          break;
+        if (xQueueReceive(this->queue_, &next, 0) != pdTRUE)
           break;
         memcpy(batch + batch_len, next.data, next.len);
         batch_len += next.len;
