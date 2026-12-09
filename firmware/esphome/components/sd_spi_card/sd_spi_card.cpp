@@ -41,7 +41,7 @@ void SDSPICard::setup() {
   }
 
   // 4 kB stack: FATFS plus stdio needs more than the default.
-  BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 4096, this,
+  BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 6144, this,
                               tskIDLE_PRIORITY + 1, &this->writer_task_);
   if (ok != pdPASS) {
     ESP_LOGE(TAG, "Failed to start writer task");
@@ -202,20 +202,74 @@ void SDSPICard::writer_task_trampoline(void *param) {
 void SDSPICard::service_queue_() {
   SDWriteRequest req;
   for (;;) {
-    if (xQueueReceive(this->queue_, &req, portMAX_DELAY) == pdTRUE) {
-      // Generous timeout: this task is allowed to wait. Only the main loop
-      // must never block.
-      if (!this->lock_(5000)) {
-        ESP_LOGW(TAG, "Timed out waiting for card lock, dropping write");
-        this->dropped_++;
-        this->failed_writes_++;
-        this->pending_writes_.fetch_sub(1);
-        continue;
+    if (xQueueReceive(this->queue_, &req, portMAX_DELAY) != pdTRUE)
+      continue;
+
+    // Coalesce consecutive appends to the same file. The CAN receive path
+    // still enqueues one record per frame, but FATFS now sees one open/write/
+    // close for up to 16 records instead of one filesystem transaction each.
+    if (req.mode == WriteMode::APPEND) {
+      char batch[SD_DATA_MAX * 16];
+      size_t batch_len = req.len;
+      uint32_t batch_count = 1;
+      memcpy(batch, req.data, req.len);
+
+      while (batch_count < 16 && uxQueueMessagesWaiting(this->queue_) > 0) {
+        SDWriteRequest next = {};
+        if (xQueuePeek(this->queue_, &next, 0) != pdTRUE)
+          break;
+        if (next.mode != WriteMode::APPEND || strcmp(next.path, req.path) != 0)
+          break;
+        if (xQueueReceive(this->queue_, &next, 0) != pdTRUE)
+          break;
+        if (batch_len + next.len > sizeof(batch))
+          break;
+        memcpy(batch + batch_len, next.data, next.len);
+        batch_len += next.len;
+        batch_count++;
       }
-      this->handle_request_(req);
-      this->unlock_();
-      this->pending_writes_.fetch_sub(1);
+
+      bool write_ok = false;
+      if (this->lock_(5000)) {
+        const std::string path = this->full_path_(req.path);
+        FILE *f = fopen(path.c_str(), "a");
+        if (f != nullptr) {
+          const size_t written = fwrite(batch, 1, batch_len, f);
+          const int close_result = fclose(f);
+          write_ok = written == batch_len && close_result == 0;
+          if (!write_ok) {
+            ESP_LOGE(TAG, "Batched append failed for %s: wrote %u of %u bytes; fclose=%d",
+                     path.c_str(), (unsigned) written, (unsigned) batch_len, close_result);
+          }
+        } else {
+          ESP_LOGE(TAG, "Failed to open %s for batched append", path.c_str());
+        }
+        this->unlock_();
+      } else {
+        ESP_LOGW(TAG, "Timed out waiting for card lock, dropping batched write");
+      }
+
+      if (write_ok) {
+        this->successful_writes_.fetch_add(batch_count);
+      } else {
+        this->dropped_.fetch_add(batch_count);
+        this->failed_writes_.fetch_add(batch_count);
+      }
+      this->pending_writes_.fetch_sub(batch_count);
+      continue;
     }
+
+    // Non-append operations retain their original ordering and behavior.
+    if (!this->lock_(5000)) {
+      ESP_LOGW(TAG, "Timed out waiting for card lock, dropping write");
+      this->dropped_++;
+      this->failed_writes_++;
+      this->pending_writes_.fetch_sub(1);
+      continue;
+    }
+    this->handle_request_(req);
+    this->unlock_();
+    this->pending_writes_.fetch_sub(1);
   }
 }
 
