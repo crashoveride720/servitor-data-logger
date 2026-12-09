@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <sys/stat.h>
 #include <sys/unistd.h>
+#include <dirent.h>
+#include <algorithm>
 
 namespace esphome {
 namespace sd_spi_card {
@@ -40,8 +42,8 @@ void SDSPICard::setup() {
     return;
   }
 
-  // 4 kB stack: FATFS plus stdio needs more than the default.
-  BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 4096, this,
+  // 6 kB stack: FATFS plus stdio and batched append buffer.
+  BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 6144, this,
                               tskIDLE_PRIORITY + 1, &this->writer_task_);
   if (ok != pdPASS) {
     ESP_LOGE(TAG, "Failed to start writer task");
@@ -202,20 +204,76 @@ void SDSPICard::writer_task_trampoline(void *param) {
 void SDSPICard::service_queue_() {
   SDWriteRequest req;
   for (;;) {
-    if (xQueueReceive(this->queue_, &req, portMAX_DELAY) == pdTRUE) {
-      // Generous timeout: this task is allowed to wait. Only the main loop
-      // must never block.
-      if (!this->lock_(5000)) {
-        ESP_LOGW(TAG, "Timed out waiting for card lock, dropping write");
-        this->dropped_++;
-        this->failed_writes_++;
-        this->pending_writes_.fetch_sub(1);
-        continue;
+    if (xQueueReceive(this->queue_, &req, portMAX_DELAY) != pdTRUE)
+      continue;
+
+    // Coalesce consecutive appends to the same file. The CAN receive path
+    // still enqueues one record per frame, but FATFS now sees one open/write/
+    // close for up to 16 records instead of one filesystem transaction each.
+    if (req.mode == WriteMode::APPEND) {
+      char batch[SD_DATA_MAX * 16];
+      size_t batch_len = req.len;
+      uint32_t batch_count = 1;
+      memcpy(batch, req.data, req.len);
+
+      while (batch_count < 16 && uxQueueMessagesWaiting(this->queue_) > 0) {
+        SDWriteRequest next = {};
+        if (xQueuePeek(this->queue_, &next, 0) != pdTRUE)
+          break;
+        if (next.mode != WriteMode::APPEND || strcmp(next.path, req.path) != 0)
+          break;
+        // Check capacity before removing the request. If it cannot fit,
+        // leave it queued for the next writer iteration.
+        if (batch_len + next.len > sizeof(batch))
+          break;
+        if (xQueueReceive(this->queue_, &next, 0) != pdTRUE)
+          break;
+        memcpy(batch + batch_len, next.data, next.len);
+        batch_len += next.len;
+        batch_count++;
       }
-      this->handle_request_(req);
-      this->unlock_();
-      this->pending_writes_.fetch_sub(1);
+
+      bool write_ok = false;
+      if (this->lock_(5000)) {
+        const std::string path = this->full_path_(req.path);
+        FILE *f = fopen(path.c_str(), "a");
+        if (f != nullptr) {
+          const size_t written = fwrite(batch, 1, batch_len, f);
+          const int close_result = fclose(f);
+          write_ok = written == batch_len && close_result == 0;
+          if (!write_ok) {
+            ESP_LOGE(TAG, "Batched append failed for %s: wrote %u of %u bytes; fclose=%d",
+                     path.c_str(), (unsigned) written, (unsigned) batch_len, close_result);
+          }
+        } else {
+          ESP_LOGE(TAG, "Failed to open %s for batched append", path.c_str());
+        }
+        this->unlock_();
+      } else {
+        ESP_LOGW(TAG, "Timed out waiting for card lock, dropping batched write");
+      }
+
+      if (write_ok) {
+        this->successful_writes_.fetch_add(1);
+      } else {
+        this->dropped_.fetch_add(batch_count);
+        this->failed_writes_.fetch_add(1);
+      }
+      this->pending_writes_.fetch_sub(batch_count);
+      continue;
     }
+
+    // Non-append operations retain their original ordering and behavior.
+    if (!this->lock_(5000)) {
+      ESP_LOGW(TAG, "Timed out waiting for card lock, dropping write");
+      this->dropped_++;
+      this->failed_writes_++;
+      this->pending_writes_.fetch_sub(1);
+      continue;
+    }
+    this->handle_request_(req);
+    this->unlock_();
+    this->pending_writes_.fetch_sub(1);
   }
 }
 
@@ -263,6 +321,7 @@ std::string SDSPICard::full_path_(const std::string &path) const {
 }
 
 size_t SDSPICard::file_size(const std::string &path) {
+  if (path.empty()) return 0;
   if (!this->mounted_)
     return 0;
   // Short timeout — this is usually called from a lambda on the main loop.
@@ -274,6 +333,42 @@ size_t SDSPICard::file_size(const std::string &path) {
   const bool ok = stat(this->full_path_(path).c_str(), &st) == 0;
   this->unlock_();
   return ok ? (size_t) st.st_size : 0;
+}
+
+bool SDSPICard::file_exists(const std::string &path) {
+  if (!this->mounted_ || !this->lock_(1000)) return false;
+  struct stat st;
+  const bool ok = stat(this->full_path_(path).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+  this->unlock_();
+  return ok;
+}
+
+bool SDSPICard::create_empty_file(const std::string &path) {
+  if (!this->mounted_ || !this->lock_(1000)) return false;
+  const std::string full = this->full_path_(path);
+  FILE *f = fopen(full.c_str(), "wb");
+  const bool ok = f != nullptr && fclose(f) == 0;
+  this->unlock_();
+  if (!ok) ESP_LOGE(TAG, "Could not create ride file %s", full.c_str());
+  return ok;
+}
+
+std::vector<std::string> SDSPICard::list_csv_files() {
+  std::vector<std::string> files;
+  if (!this->mounted_ || !this->lock_(1000)) return files;
+  DIR *dir = opendir(this->mount_point_.c_str());
+  if (dir != nullptr) {
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != nullptr) {
+      const std::string name(entry->d_name);
+      if (name.size() > 4 && name.compare(name.size() - 4, 4, ".csv") == 0 &&
+          name.find('/') == std::string::npos) files.push_back(name);
+    }
+    closedir(dir);
+  }
+  this->unlock_();
+  std::sort(files.begin(), files.end());
+  return files;
 }
 
 FILE *SDSPICard::open_read_file(const std::string &path) {

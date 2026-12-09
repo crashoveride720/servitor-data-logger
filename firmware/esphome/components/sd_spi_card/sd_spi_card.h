@@ -8,6 +8,7 @@
 #include "esphome/components/sensor/sensor.h"
 
 #include <string>
+#include <vector>
 #include <atomic>
 #include <stdio.h>
 #include <stdint.h>
@@ -85,6 +86,9 @@ class SDSPICard : public Component {
   bool seek_read_file(FILE *file, long offset);
   bool close_read_file(FILE *file);
   size_t file_size(const std::string &path);
+  bool file_exists(const std::string &path);
+  bool create_empty_file(const std::string &path);
+  std::vector<std::string> list_csv_files();
 
  protected:
   bool mount_();

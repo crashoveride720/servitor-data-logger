@@ -11,6 +11,7 @@ esphome:
     - <new>
     - <esp_http_client.h>
     - <mbedtls/sha256.h>
+    - <vector>
 
   on_boot:
     - priority: -100
@@ -64,6 +65,10 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  - id: active_ride_path
+    type: std::string
+    restore_value: no
+    initial_value: '""'
   - id: offload_after_stop
     type: bool
     restore_value: no
@@ -118,7 +123,7 @@ sd_spi_card:
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 4000
-  queue_depth: 16
+  queue_depth: 64
 
   total_space:
     name: "SD Total Space"
@@ -134,9 +139,9 @@ sd_spi_card:
 # ============================================================
 
 logger:
-  level: DEBUG
+  level: INFO
   logs:
-    sd_spi_card: DEBUG
+    sd_spi_card: INFO
 
 debug:
   update_interval: 30s
@@ -165,7 +170,6 @@ json:
 
 ota:
   - platform: esphome
-    password: !secret data_logger__ota_password
     allow_partition_access: true
 
 # ============================================================
@@ -173,6 +177,10 @@ ota:
 # ============================================================
 
 wifi:
+  on_connect:
+    then:
+      - delay: 10s
+      - script.execute: offload_ride
   ssid: !secret wifi_ssid
   password: !secret wifi_password
 
@@ -201,7 +209,7 @@ syslog:
   udp_id: syslog_udp
   time_id: syslog_time
   port: 514
-  level: DEBUG
+  level: INFO
   strip: true
 
 # ============================================================
@@ -319,8 +327,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 90
+      sorting_group_id: logger_group_can
+      sorting_weight: 20
 
   - platform: template
     name: "SD Test File Size"
@@ -332,20 +340,20 @@ sensor:
     unit_of_measurement: "B"
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 100
+      sorting_group_id: logger_group_can
+      sorting_weight: 30
 
   - platform: template
     name: "Recording CSV Size"
     id: recording_csv_size
-    lambda: return (float) id(sd)->file_size("can_test.csv");
+    lambda: return (float) id(sd)->file_size(id(active_ride_path));
     update_interval: 5s
     accuracy_decimals: 0
     unit_of_measurement: "B"
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 105
+      sorting_group_id: logger_group_can
+      sorting_weight: 40
 
   - platform: template
     name: "SD Pending Writes"
@@ -355,8 +363,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 110
+      sorting_group_id: logger_group_can
+      sorting_weight: 50
 
   - platform: template
     name: "SD Queue High Water"
@@ -366,8 +374,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 115
+      sorting_group_id: logger_group_can
+      sorting_weight: 60
 
   - platform: template
     name: "SD Physical Writes Successful"
@@ -377,8 +385,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 120
+      sorting_group_id: logger_group_can
+      sorting_weight: 70
 
   - platform: template
     name: "SD Physical Writes Failed"
@@ -388,8 +396,8 @@ sensor:
     accuracy_decimals: 0
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
-      sorting_weight: 125
+      sorting_group_id: logger_group_can
+      sorting_weight: 80
 
   - platform: template
     name: "Ride Frames Received"
@@ -400,7 +408,7 @@ sensor:
     entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 30
+      sorting_weight: 90
 
   - platform: template
     name: "Ride Frames Queued"
@@ -411,7 +419,7 @@ sensor:
     entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
-      sorting_weight: 40
+      sorting_weight: 100
 
 # ============================================================
 # TEXT SENSORS
@@ -496,7 +504,7 @@ binary_sensor:
       return id(sd)->is_mounted();
     entity_category: diagnostic
     web_server:
-      sorting_group_id: logger_group_memory
+      sorting_group_id: logger_group_can
       sorting_weight: 110
 
   # PHYSICAL RECORDING BUTTON
@@ -523,11 +531,23 @@ binary_sensor:
             else:
               - lambda: |-
                   if (!id(recording_active)) {
-                    // Do not merge a retained, uncommitted ride with a new one.
-                    if (id(sd)->file_size("can_test.csv") > 0) {
-                      ESP_LOGW("LOGGER", "A ride is still pending offload; retry it before recording");
+                    if (id(ride_offloader)->is_busy()) {
+                      ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
                       return;
                     }
+                    std::string candidate;
+                    uint32_t suffix = 0;
+                    do {
+                      char name[64];
+                      snprintf(name, sizeof(name), "ride_%010lu_%03lu.csv",
+                               (unsigned long) millis(), (unsigned long) suffix++);
+                      candidate = name;
+                    } while (id(sd)->file_exists(candidate) && suffix < 1000);
+                    if (id(sd)->file_exists(candidate) || !id(sd)->create_empty_file(candidate)) {
+                      ESP_LOGE("LOGGER", "Could not create a unique ride CSV; recording not started");
+                      return;
+                    }
+                    id(active_ride_path) = candidate;
                     id(ride_frames_seen) = 0;
                     id(ride_frames_queued) = 0;
                     id(ride_capture_incomplete) = false;
@@ -536,11 +556,12 @@ binary_sensor:
                     id(can_frame_seen_this_ride) = false;
                     id(last_can_frame_ms) = 0;
                     id(recording_active) = true;
-                    ESP_LOGI("LOGGER", "Recording STARTED");
+                    ESP_LOGI("LOGGER", "Recording STARTED: %s", id(active_ride_path).c_str());
                   } else {
                     id(recording_active) = false;
                     id(offload_after_stop) = true;
-                    ESP_LOGI("LOGGER", "Recording STOPPED; offload queued");
+                    ESP_LOGI("LOGGER", "Recording STOPPED: %s", id(active_ride_path).c_str());
+                    id(active_ride_path).clear();
                   }
         - if:
             condition:
@@ -555,13 +576,11 @@ binary_sensor:
 
 # GPIO5 SINGLE RED STATUS LED
 
-switch:
-  - platform: gpio
-    id: status_led
-    name: "Logger Status LED"
+output:
+  - platform: ledc
+    id: status_led_pwm
     pin: GPIO5
-    internal: true
-    restore_mode: ALWAYS_OFF
+    frequency: 1000Hz
 
 # GPIO48 UUID LED - UNCHANGED
 
@@ -587,6 +606,22 @@ light:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
 
+number:
+  - platform: template
+    name: "Status LED Brightness"
+    id: status_led_brightness
+    icon: mdi:brightness-6
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    web_server:
+      sorting_group_id: logger_group_controls
+      sorting_weight: 5
+
 button:
 
   - platform: restart
@@ -611,10 +646,23 @@ button:
           else:
             - lambda: |-
                 if (!id(recording_active)) {
-                  if (id(sd)->file_size("can_test.csv") > 0) {
-                    ESP_LOGW("LOGGER", "REMOTE RECORDING BLOCKED: pending ride must be offloaded before a new recording");
+                  if (id(ride_offloader)->is_busy()) {
+                    ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
                     return;
                   }
+                  std::string candidate;
+                  uint32_t suffix = 0;
+                  do {
+                    char name[64];
+                    snprintf(name, sizeof(name), "ride_%010lu_%03lu.csv",
+                             (unsigned long) millis(), (unsigned long) suffix++);
+                    candidate = name;
+                  } while (id(sd)->file_exists(candidate) && suffix < 1000);
+                  if (id(sd)->file_exists(candidate) || !id(sd)->create_empty_file(candidate)) {
+                    ESP_LOGE("LOGGER", "Could not create a unique ride CSV; recording not started");
+                    return;
+                  }
+                  id(active_ride_path) = candidate;
                   id(ride_frames_seen) = 0;
                   id(ride_frames_queued) = 0;
                   id(ride_capture_incomplete) = false;
@@ -623,11 +671,12 @@ button:
                   id(can_frame_seen_this_ride) = false;
                   id(last_can_frame_ms) = 0;
                   id(recording_active) = true;
-                  ESP_LOGI("LOGGER", "REMOTE RECORDING STARTED");
+                  ESP_LOGI("LOGGER", "REMOTE RECORDING STARTED: %s", id(active_ride_path).c_str());
                 } else {
                   id(recording_active) = false;
                   id(offload_after_stop) = true;
-                  ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED; offload queued");
+                  ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED: %s", id(active_ride_path).c_str());
+                  id(active_ride_path).clear();
                 }
       - if:
           condition:
@@ -636,8 +685,8 @@ button:
             - lambda: id(offload_after_stop) = false;
             - script.execute: offload_ride
     web_server:
-      sorting_group_id: logger_group_controls
-      sorting_weight: 12
+      sorting_group_id: logger_group_can
+      sorting_weight: 120
 
   - platform: template
     name: "Offload Ride Now"
@@ -652,52 +701,22 @@ button:
     name: "Delete Pending Ride CSV"
     icon: mdi:delete-alert
     on_press:
-      - if:
-          condition:
-            lambda: return !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted() && id(sd)->file_size("can_test.csv") > 0;
-          then:
-            - logger.log:
-                format: "MANUAL CLEANUP: Deleting pending can_test.csv from SD card"
-                level: WARN
-            - sd_spi_card.delete_file:
-                id: sd
-                path: "can_test.csv"
-            - delay: 1s
-            - lambda: |-
-                if (id(sd)->file_size("can_test.csv") == 0) {
-                  id(offload_delete_ready) = false;
-                  id(ride_frames_seen) = 0;
-                  id(ride_frames_queued) = 0;
-                  id(ride_capture_incomplete) = false;
-                  id(ride_capture_counters_valid) = false;
-                  id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
-                  ESP_LOGW("LOGGER", "Manual cleanup confirmed; can_test.csv was removed");
-                } else {
-                  ESP_LOGE("LOGGER", "Manual cleanup failed; can_test.csv is still present");
-                }
-          else:
-            - logger.log:
-                format: "MANUAL CLEANUP BLOCKED: recording active, SD unavailable, or no pending CSV"
-                level: WARN
+      - lambda: |-
+          if (id(recording_active) || id(ride_offloader)->is_busy() || !id(sd)->is_mounted()) {
+            ESP_LOGW("LOGGER", "MANUAL CLEANUP BLOCKED: recording active, offloader busy, or SD unavailable");
+            return;
+          }
+          auto files = id(sd)->list_csv_files();
+          for (const auto &path : files) {
+            if (path == id(active_ride_path)) continue;
+            if (id(sd)->delete_file(path)) {
+              ESP_LOGW("LOGGER", "MANUAL CLEANUP: queued deletion of %s", path.c_str());
+              return;
+            }
+          }
+          ESP_LOGW("LOGGER", "MANUAL CLEANUP: no pending ride CSV found");
     web_server:
       sorting_group_id: logger_group_controls
-      sorting_weight: 20
-
-  # CAN TRANSMIT TEST
-
-  - platform: template
-    name: "CAN Test Packet"
-    icon: mdi:car-connected
-    on_press:
-      - logger.log:
-          format: "CAN TEST: Sending ID 0x123, DATA DE AD BE EF"
-          level: INFO
-      - canbus.send:
-          canbus_id: datalogger_can
-          can_id: 0x123
-          data: [0xDE, 0xAD, 0xBE, 0xEF]
-    web_server:
-      sorting_group_id: logger_group_can
       sorting_weight: 20
 
   # SD CARD WRITE TEST
@@ -777,24 +796,37 @@ button:
 # ============================================================
 
 interval:
+  - interval: 5min
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - lambda: return !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted();
+          then:
+            - script.execute: offload_ride
+
   - interval: 50ms
     then:
       - lambda: |-
           const uint32_t now = millis();
 
+          // Apply the user-selected brightness without changing LED timing.
+          const float brightness = id(status_led_brightness).state / 100.0f;
+
           // SD unavailable: slow 1 Hz warning blink.
           if (!id(sd)->is_mounted()) {
             if ((now % 1000U) < 500U) {
-              id(status_led).turn_on();
+              id(status_led_pwm).set_level(brightness);
             } else {
-              id(status_led).turn_off();
+              id(status_led_pwm).set_level(0.0f);
             }
             return;
           }
 
           // Idle: LED off.
           if (!id(recording_active)) {
-            id(status_led).turn_off();
+            id(status_led_pwm).set_level(0.0f);
             return;
           }
 
@@ -802,7 +834,7 @@ interval:
           // solid ON.
           if (!id(can_frame_seen_this_ride) ||
               (uint32_t)(now - id(last_can_frame_ms)) >= 500U) {
-            id(status_led).turn_on();
+            id(status_led_pwm).set_level(brightness);
             return;
           }
 
@@ -810,9 +842,9 @@ interval:
           // or restarting a script for every received frame.
           const uint32_t phase = (uint32_t)(now - id(last_can_frame_ms)) % 100U;
           if (phase < 35U) {
-            id(status_led).turn_on();
+            id(status_led_pwm).set_level(brightness);
           } else {
-            id(status_led).turn_off();
+            id(status_led_pwm).set_level(0.0f);
           }
 
 # ============================================================
@@ -829,16 +861,14 @@ script:
               - lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
               - wifi.connected:
           then:
-            # Give queued SD writes time to settle. The component drains the
-            # queue, hashes and uploads on its own FreeRTOS worker task.
             - delay: 3s
-            - r7_offload.start:
-                id: ride_offloader
-                frames_seen: !lambda "return id(ride_frames_seen);"
-                frames_queued: !lambda "return id(ride_frames_queued);"
-                dropped_writes: !lambda "return id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start);"
-                capture_incomplete: !lambda "return id(ride_capture_incomplete);"
-                counters_valid: !lambda "return id(ride_capture_counters_valid);"
+            - if:
+                condition:
+                  lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
+                then:
+                  - r7_offload.start:
+                      id: ride_offloader
+
       - if:
           condition:
             lambda: return id(recording_active);
@@ -870,6 +900,10 @@ web_server:
       name: "💾 MEMORY"
       sorting_weight: 20
 
+    - id: logger_group_can
+      name: "🚗 CAN TESTING"
+      sorting_weight: 25
+
     - id: logger_group_network
       name: "📡 NETWORK"
       sorting_weight: 30
@@ -886,9 +920,6 @@ web_server:
       name: "📋 FIRMWARE / DEBUG"
       sorting_weight: 60
 
-    - id: logger_group_can
-      name: "🚗 CAN BUS"
-      sorting_weight: 70
 
 # ============================================================
 # SAFE MODE
@@ -909,9 +940,14 @@ canbus:
     can_id: 0x123
     bit_rate: 500kbps
     mode: NO_ACK
+    rx_queue_len: 128
+    max_frames_per_loop: 200
 
     on_frame:
-      - can_id: 0x123
+      # Capture every standard 11-bit CAN identifier.
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: false
         then:
           - lambda: |-
               // Track CAN activity for the status LED without launching a script.
@@ -956,7 +992,61 @@ canbus:
               line[pos++] = '\n';
               line[pos] = '\0';
 
-              if (!id(sd)->append_file("can_test.csv", std::string(line, pos))) {
+              if (!id(sd)->append_file(id(active_ride_path), std::string(line, pos))) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD queue rejected CAN frame");
+              } else {
+                id(ride_frames_queued)++;
+              }
+      # Capture every extended 29-bit CAN identifier.
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: true
+        then:
+          - lambda: |-
+              // Track CAN activity for the status LED without launching a script.
+              if (id(recording_active)) {
+                id(can_frame_seen_this_ride) = true;
+                id(last_can_frame_ms) = millis();
+              }
+
+              // Always count received CAN frames.
+              id(can_rx_frames).publish_state(
+                id(can_rx_frames).state + 1
+              );
+
+              // Only write frames while manual recording is active.
+              if (!id(recording_active)) {
+                return;
+              }
+
+              id(ride_frames_seen)++;
+
+              if (!id(sd)->is_mounted()) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "SD card not mounted; frame not saved");
+                return;
+              }
+
+              char line[96];
+              int pos = snprintf(
+                line, sizeof(line),
+                "%lu,0x%03lX,%u,",
+                (unsigned long) millis(),
+                (unsigned long) can_id,
+                (unsigned int) x.size()
+              );
+
+              for (size_t i = 0; i < x.size(); i++) {
+                pos += snprintf(
+                  line + pos, sizeof(line) - pos,
+                  "%02X", x[i]
+                );
+              }
+              line[pos++] = '\n';
+              line[pos] = '\0';
+
+              if (!id(sd)->append_file(id(active_ride_path), std::string(line, pos))) {
                 id(ride_capture_incomplete) = true;
                 ESP_LOGE("CAN", "SD queue rejected CAN frame");
               } else {
