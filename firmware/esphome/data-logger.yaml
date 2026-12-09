@@ -118,7 +118,7 @@ sd_spi_card:
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 4000
-  queue_depth: 16
+  queue_depth: 64
 
   total_space:
     name: "SD Total Space"
@@ -134,7 +134,7 @@ sd_spi_card:
 # ============================================================
 
 logger:
-  level: DEBUG
+  level: INFO
   logs:
     sd_spi_card: DEBUG
 
@@ -925,6 +925,8 @@ canbus:
     can_id: 0x123
     bit_rate: 500kbps
     mode: NO_ACK
+    rx_queue_len: 128
+    max_frames_per_loop: 200
 
     on_frame:
       # Capture every standard 11-bit CAN identifier.
