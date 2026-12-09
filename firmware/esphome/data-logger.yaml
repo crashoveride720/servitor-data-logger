@@ -165,8 +165,6 @@ json:
 
 ota:
   - platform: esphome
-    encryption:
-      key: !secret data_logger__ota_encryption_key
     allow_partition_access: true
 
 # ============================================================
