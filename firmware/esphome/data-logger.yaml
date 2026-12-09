@@ -804,6 +804,7 @@ button:
 # STATUS LED BEHAVIOR
 # ============================================================
 
+interval:
   - interval: 5min
     then:
       - if:
@@ -814,7 +815,6 @@ button:
           then:
             - script.execute: offload_ride
 
-interval:
   - interval: 50ms
     then:
       - lambda: |-
