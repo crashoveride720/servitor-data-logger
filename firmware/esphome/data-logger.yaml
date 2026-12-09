@@ -136,7 +136,7 @@ sd_spi_card:
 logger:
   level: INFO
   logs:
-    sd_spi_card: DEBUG
+    sd_spi_card: INFO
 
 debug:
   update_interval: 30s
