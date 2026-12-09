@@ -69,7 +69,16 @@ void R7Offload::run_() {
 }
 bool R7Offload::upload_file_(const std::string &path) {
   const size_t size=sd_->file_size(path);
-  if (!size) { ESP_LOGW(TAG,"%s is empty or unavailable; retaining",path.c_str()); return false; }
+  if (!size) {
+    if (!sd_->file_exists(path)) return true;
+    // A power cut immediately after creating a ride can leave an empty CSV.
+    // It contains no CAN records, so remove it rather than letting it block
+    // every later ride in the sequential upload queue.
+    ESP_LOGW(TAG,"%s is empty; deleting zero-record file",path.c_str());
+    if (!sd_->delete_file(path)) return false;
+    for (uint32_t i=0;i<100&&sd_->pending_writes()!=0;++i) vTaskDelay(pdMS_TO_TICKS(100));
+    return sd_->pending_writes()==0 && !sd_->file_exists(path);
+  }
   vTaskDelay(pdMS_TO_TICKS(1500));
   if (sd_->pending_writes()!=0||sd_->file_size(path)!=size) {
     ESP_LOGW(TAG,"%s changed during settle; retaining",path.c_str()); return false;
