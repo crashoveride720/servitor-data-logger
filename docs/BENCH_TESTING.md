@@ -2,21 +2,22 @@
 
 ## Current status
 
-**Bench acquisition and delivery pipeline: PASS — validated through a 20,000-frame mixed/random synthetic CAN stress test and a separate four-ride queue/recovery test on 2026-12-09.**
+**Bench acquisition and delivery pipeline: PASS — validated through mixed/random synthetic CAN stress testing, multi-ride queue/recovery testing, and the December 10 overnight accumulation campaign using a PNY 32GB microSD card. The December 10 campaign committed 317,590 records across eight rides, including two approximately 100K-frame rides and one ride recovered after deliberate hard power removal.**
 
-The validated pipeline includes CAN reception, asynchronous microSD recording, multiple independent ride files, sequential offload, Wi-Fi upload, server ingestion, SHA-256 receipt verification, and local-file deletion only after the server receipt is verified. An interrupted recording was also recovered after a software-initiated reboot.
+The validated pipeline includes CAN reception, asynchronous microSD recording, multiple independent ride files, sequential offload, Wi-Fi upload, server ingestion, SHA-256 receipt verification, and local-file deletion only after the server receipt is verified. Recovery has now been demonstrated after both a software-initiated reboot and a deliberate hard power interruption during recording. The hard-power test proves recovery and upload of the recovered file; it does not establish whether any records still buffered at the instant power was removed were lost.
 
-These are bench results using synthetic CAN traffic. They do **not** establish Yamaha R7 CAN decoding, motorcycle connector pinout, vehicle electrical compatibility, hard-power-loss recovery, vibration tolerance, or road-use reliability. Physical motorcycle integration remains the next major validation phase.
+These are bench results using synthetic CAN traffic. They do **not** establish Yamaha R7 CAN decoding, motorcycle connector pinout, vehicle electrical compatibility, vibration tolerance, or road-use reliability. Physical motorcycle integration remains the next major validation phase.
 
 ### Latest validated results
 
 | Test | Date | Result | Key evidence |
 |---|---|---|---|
 | Mixed/random traffic stress test | 2026-12-09 | PASS | 20,000 received, 20,000 queued, 20,000 committed; zero SD dropped writes and zero physical write failures |
-| Multi-ride and interrupted-recording recovery | 2026-12-09 | PASS | Four independent files; 9,133 records committed; all four receipts verified before local deletion |
+| Multi-ride and software-restart recovery | 2026-12-09 | PASS | Four independent files; 9,133 records committed; all four receipts verified before local deletion |
+| Overnight accumulation, hard power pull, and large-file stress | 2026-12-10 | PASS | PNY 32GB microSD; eight files; 317,590 records committed; includes one hard-power-interrupted ride and two approximately 100K-frame rides |
 | Fixed-pattern endurance test | 2026-12-08 | PASS | 18,000 records committed during approximately one-hour synthetic bench run |
 
-The two December 9 tests are separate tests and their record counts must not be combined as one run. Detailed procedures, diagnostics, evidence, and limitations are recorded in the dated sections below.
+The December 9 tests and December 10 campaign are separate test events; their record counts must not be combined as one run. Detailed procedures, diagnostics, evidence, and limitations are recorded in the dated sections below.
 
 ## Current recording and offload behavior
 
@@ -29,7 +30,7 @@ The current implementation supports multiple independent recordings on the micro
 - The offload worker processes pending files sequentially.
 - A failed upload or unverified receipt leaves the local file available for retry.
 - A local file is deleted only after the server receipt has been verified.
-- An interrupted recording was recovered after a software-initiated restart. Hard power-loss recovery has not yet been tested.
+- An interrupted recording was recovered after a software-initiated restart (December 9) and after deliberate hard power removal during recording (December 10). For the hard-power test, the recovered file was committed and receipt-verified; exact loss, if any, of data still buffered at power removal was not measured.
 
 The production working firmware retains automatic offload after Wi-Fi connection, periodic retry while connected, automatic offload after stopping a ride when connected, and the manual **Offload Ride Now** control.
 
@@ -60,7 +61,7 @@ These are the settings reported for that specific test, not a guarantee that eve
 7. Invoke manual offload or allow the configured automatic trigger to start the offload worker.
 8. Verify each server commit and matching integrity receipt. Confirm the device reports local deletion only after receipt verification.
 9. Reconcile device received/queued counters with server record counts and review dropped-write, physical-write-failure, and pending-write diagnostics.
-10. If testing recovery, record the interruption method precisely. A software restart is not equivalent to sudden power removal.
+10. If testing recovery, record the interruption method precisely. A software restart is not equivalent to sudden power removal. For a hard-power test, record which ride was interrupted, the last known frame count if available, the recovered record count, and whether the server receipt matches the recovered file.
 
 Do not manually delete a pending ride unless intentionally discarding that recording. A file that has not received a verified server receipt is the remaining local copy.
 
@@ -357,3 +358,99 @@ The server dashboard independently displayed all four committed rides with the s
 After the multi-ride test, the production `esp32-s3-offload-fix` branch was retained with automatic Wi-Fi offload on connection and a five-minute retry. The Remote Recording Toggle was moved into the CAN TESTING web-server group, and the CAN Test Packet button was removed. The user then compiled and flashed that production-branch firmware successfully.
 
 The `develop` branch was subsequently fast-forwarded to the production working-branch commit. This section records the test evidence for the multi-ride and recovery implementation; it does not claim that the hard-power-loss or motorcycle-integration tests are complete.
+
+
+## December 10, 2026 — overnight accumulation, hard power interruption, and large-file stress test
+
+**Result: PASS — eight independent ride files containing 317,590 server-committed CAN records were sequentially offloaded, receipt-verified, and deleted from the device only after verification.** The campaign used a newly installed PNY 32GB microSD card.
+
+This was a long-duration, multi-recording accumulation test. The logger was allowed to accumulate pending ride files rather than offloading after every recording. The test included varied random synthetic CAN recording lengths, a deliberate hard power interruption during the fifth ride, and two later recordings approaching 100,000 frames each. After the final recording stopped and offload began, the worker processed the pending files sequentially.
+
+### Hardware and test method
+
+- Logger storage under test: **PNY 32GB microSD card**, replacing the previously used 64GB card.
+- Traffic source: synthetic/random CAN traffic generated on the bench. No motorcycle was connected.
+- Recording pattern: multiple separate recordings with varied frame counts; files were accumulated on the card without intermediate offload.
+- Power-interruption test: power was deliberately removed while the fifth recording was active. After power was restored and the logger recovered, the resulting ride file was included in the normal offload sequence.
+- Large-file tests: the final two recordings each approached 100,000 CAN records.
+- Offload: after the final recording stopped, the sequential offload worker processed the accumulated files.
+- Integrity check: device receipt-verification and deletion-confirmation logs were compared with the server's committed ride list, record counts, and SHA-256 identifiers.
+
+The exact host-side generator command, profile parameters, and random seed for this overnight campaign were not retained in the supplied test evidence. Do not treat the December 9 `mixed` profile command or seed as the command used for this separate campaign.
+
+### Individual ride results
+
+| Ride | Device CSV | Server records | Server file size | SHA-256 / ride ID suffix | Result |
+|---:|---|---:|---:|---|---|
+| 1 | `ride_0001330550_000.csv` | 1,962 | 49.8 KB | `ab6160de0dc487578a13c315daa8584804a84c0277ac1bc533f9eaab7288567a` | Receipt verified; deletion confirmed |
+| 2 | `ride_0001556350_000.csv` | 7,861 | 200.8 KB | `1b2deeacf5f284d8e2e5e9c387519ad912f0af405f58cf2787b6c6e71babe5ad` | Receipt verified; deletion confirmed |
+| 3 | `ride_0002007735_000.csv` | 4,927 | 158.8 KB | `f365d4d93d1cc697f343a9cfa38239953fc6430b0936a66064e3049ac891d8e8` | Receipt verified; deletion confirmed |
+| 4 | `ride_0003015320_000.csv` | 7,605 | 194.3 KB | `dd4b9cb7cf100e27181f7cbe047adbe3162a57930bdeed4c2de9936b5ca1f51f` | Receipt verified; deletion confirmed |
+| 5 — hard power pull | `ride_0003450012_000.csv` | 19,104 | 485.0 KB | `4c6f7490d9e804fe884dc6f75d0e898afde745c6caa1708e06ec15bc7f342886` | Recovered after power interruption; receipt verified; deletion confirmed |
+| 6 | `ride_0004409861_000.csv` | 78,858 | 2.0 MB | `92b1a31bfbe8ce9a840caeb7431b06aeabfab067ba3ae5b3897812a604704672` | Receipt verified; deletion confirmed |
+| 7 — large-file run | `ride_0031503311_000.csv` | 98,711 | 2.5 MB | `197695b806d42dbd433c0824aa545b169a9ac1eba90017a0921816d598482eb2` | Receipt verified; deletion confirmed |
+| 8 — large-file run | `ride_0037789303_000.csv` | 98,562 | 2.5 MB | `cffe353128d0bba0292a98e6e77b4d2ca760b17a65a6cfb152ce7670a373a863` | Receipt verified; deletion confirmed |
+| **Total** | **8 files** | **317,590** | **approximately 8.1 MB** | — | **8 of 8 committed and deleted after verification** |
+
+The two largest rides contained 98,711 and 98,562 records. The server dashboard independently listed all eight rides with the same record counts and SHA-256 identifiers shown in the device receipt logs.
+
+### Hard power interruption — ride 5
+
+Ride 5 (`ride_0003450012_000.csv`) was the deliberate power-pull test. Power was removed while recording was active. After power was restored, the logger recovered the file and included it in the subsequent sequential offload.
+
+Evidence:
+- Recovered server record count: **19,104**.
+- Server file size: **485.0 KB**.
+- Server ride ID / SHA-256: `r7-4c6f7490d9e804fe884dc6f75d0e898afde745c6caa1708e06ec15bc7f342886`.
+- Device log: receipt verified for the CSV, followed by deletion confirmation.
+- Server listing: matching 19,104-record row and SHA-256.
+
+**Finding:** The logger recovered a usable recording file after sudden power removal during an active ride, and the recovered file completed the normal server commit and receipt-gated deletion path.
+
+**Limitation:** The recovered 19,104 records are the records present in the recovered file. The test did not independently measure the CAN frames that may have been in RAM or queued but not yet committed to the SD card at the instant power was removed. Therefore this demonstrates file recovery and successful offload, not guaranteed zero-frame loss at the exact power-cut boundary.
+
+### Device log and offload sequence
+
+The supplied ESPHome log shows the final recording stopped at 08:04:55 on December 10, followed by the sequential offload worker starting at 08:04:58. The worker then verified and deleted the eight files in order:
+
+- 08:05:01 — ride 1, 1,962 records.
+- 08:05:11 — ride 2, 7,861 records.
+- 08:05:16 — ride 3, 4,927 records.
+- 08:05:22 — ride 4, 7,605 records.
+- 08:05:36 — ride 5, 19,104 records.
+- 08:06:20 — ride 6, 78,858 records.
+- 08:07:32 — ride 7, 98,711 records.
+- 08:08:33 — ride 8, 98,562 records.
+
+Every file reported both receipt verification and deletion confirmation. The server dashboard timestamps are approximately 1–10 seconds earlier than the corresponding device verification logs, consistent with server commit occurring before the device received and verified the receipt.
+
+### Diagnostics and performance observations
+
+- SD Dropped Writes: **0 reported** during the campaign, per the device diagnostics supplied during testing.
+- SD Queue High Water: **61 of the configured 64** at the highest observed point during the accumulation testing. This is close to the configured outstanding-work limit and should remain a focus of follow-up testing.
+- CAN component long-operation warnings were observed, with reported durations including 255, 526, 567, 574, 588, 682, 698, 785 ms, and others.
+- Template sensor long-operation warnings included 59, 61, and 91 ms.
+- One SD component long-operation warning reported 64 ms against a 50 ms threshold.
+- Debug component long-operation warnings included 56 and 92 ms.
+- These warnings indicate transient operation latency. They do not, by themselves, prove a dropped CAN frame or failed SD write.
+- The supplied final offload log confirms all eight saved files were committed and deleted after receipt verification. A complete final snapshot of SD Physical Writes Failed and SD Pending Writes was not included in the supplied evidence, so no zero value is claimed for those two metrics here.
+
+The SD queue high-water metric is a pending-work high-water count, not a direct measurement of the number of entries waiting in the FreeRTOS queue at one instant; it can include work currently being serviced by the writer task. A value of 61/64 nevertheless shows that the configured capacity was approached and merits attention.
+
+### Findings
+
+1. **The PNY 32GB card completed this campaign's workload.** Eight separate recordings accumulated on the card and were subsequently uploaded.
+2. **Large recordings completed successfully.** Two files contained 98,711 and 98,562 records, respectively.
+3. **Hard-power recovery was demonstrated.** Ride 5 survived a deliberate power interruption sufficiently to be recovered, committed by the server, receipt-verified, and deleted locally.
+4. **Multi-file sequential offload worked at this larger accumulated workload.** All eight files were processed in order without a reported receipt or deletion failure.
+5. **Integrity evidence reconciled.** Device logs and server rows agreed on each ride's record count and SHA-256.
+6. **Queue headroom is the main outstanding storage concern.** The observed high-water of 61/64 is substantially higher than the 22/64 observed in the December 9 20,000-frame mixed-profile test. Do not increase queue depth until the behavior and actual dropped-write/physical-failure counters have been reviewed.
+7. **Latency warnings remain a performance concern.** Long-operation warnings occurred during CAN, SD, template sensor, and debug work. No data loss is demonstrated by those warnings, but they should be monitored during subsequent tests.
+8. **This remains synthetic bench validation.** The campaign does not establish real Yamaha R7 traffic capture, decoding, motorcycle power behavior, vibration tolerance, or road-use reliability.
+
+### Evidence and limitations for this campaign
+
+This record is based on the user-supplied ESPHome log excerpt and server ride table dated December 10, 2026, plus the user's identification of ride 5 as the deliberate power-pull test and the PNY 32GB card as the installed storage. The server table reports all eight committed rows; the device log reports matching receipt verification and deletion confirmation. The raw CSV files were removed from the device after verified commit and were not retained in the repository.
+
+The exact PNY product model, card speed class, generator command, random seed, complete power-cut timing, and final SD Physical Writes Failed / SD Pending Writes snapshots were not present in the supplied evidence and are intentionally not inferred.
+
