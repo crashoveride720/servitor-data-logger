@@ -61,6 +61,11 @@ r7_offload:
 # ============================================================
 
 globals:
+  # Internal CAN counter: increment in the receive callback, publish at 1 Hz.
+  - id: can_rx_frames_total
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
   - id: recording_active
     type: bool
     restore_value: no
@@ -796,6 +801,12 @@ button:
 # ============================================================
 
 interval:
+  # Publish the cumulative CAN count outside the per-frame receive callback.
+  - interval: 1s
+    then:
+      - lambda: |-
+          id(can_rx_frames).publish_state(id(can_rx_frames_total));
+
   - interval: 5min
     then:
       - if:
@@ -957,9 +968,7 @@ canbus:
               }
 
               // Always count received CAN frames.
-              id(can_rx_frames).publish_state(
-                id(can_rx_frames).state + 1
-              );
+              id(can_rx_frames_total)++;
 
               // Only write frames while manual recording is active.
               if (!id(recording_active)) {
@@ -1011,9 +1020,7 @@ canbus:
               }
 
               // Always count received CAN frames.
-              id(can_rx_frames).publish_state(
-                id(can_rx_frames).state + 1
-              );
+              id(can_rx_frames_total)++;
 
               // Only write frames while manual recording is active.
               if (!id(recording_active)) {
