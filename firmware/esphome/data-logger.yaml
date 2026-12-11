@@ -314,7 +314,6 @@ sensor:
     id: can_rx_frames
     icon: mdi:car-connected
     accuracy_decimals: 0
-    entity_category: diagnostic
     lambda: return 0;
     update_interval: never
     web_server:
@@ -330,7 +329,6 @@ sensor:
       return id(sd)->get_dropped_writes();
     update_interval: 30s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 20
@@ -343,7 +341,6 @@ sensor:
     update_interval: 30s
     accuracy_decimals: 0
     unit_of_measurement: "B"
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 30
@@ -355,7 +352,6 @@ sensor:
     update_interval: 5s
     accuracy_decimals: 0
     unit_of_measurement: "B"
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 40
@@ -366,7 +362,6 @@ sensor:
     lambda: return id(sd)->pending_writes();
     update_interval: 1s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 50
@@ -377,7 +372,6 @@ sensor:
     lambda: return id(sd)->get_queue_high_water();
     update_interval: 5s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 60
@@ -388,7 +382,6 @@ sensor:
     lambda: return id(sd)->get_successful_writes();
     update_interval: 5s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 70
@@ -399,7 +392,6 @@ sensor:
     lambda: return id(sd)->get_failed_writes();
     update_interval: 5s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 80
@@ -410,7 +402,6 @@ sensor:
     lambda: return (float) id(ride_frames_seen);
     update_interval: 1s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 90
@@ -421,7 +412,6 @@ sensor:
     lambda: return (float) id(ride_frames_queued);
     update_interval: 1s
     accuracy_decimals: 0
-    entity_category: diagnostic
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 100
