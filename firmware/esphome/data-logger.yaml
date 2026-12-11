@@ -903,33 +903,33 @@ web_server:
 
   sorting_groups:
 
+    - id: logger_group_can
+      name: "🚗 CAN TESTING"
+      sorting_weight: 10
+
     - id: logger_group_system
       name: "🧠 SYSTEM"
-      sorting_weight: 10
+      sorting_weight: 20
 
     - id: logger_group_memory
       name: "💾 MEMORY"
-      sorting_weight: 20
-
-    - id: logger_group_can
-      name: "🚗 CAN TESTING"
-      sorting_weight: 25
+      sorting_weight: 30
 
     - id: logger_group_network
       name: "📡 NETWORK"
-      sorting_weight: 30
+      sorting_weight: 40
 
     - id: logger_group_hardware
       name: "🔧 HARDWARE"
-      sorting_weight: 40
+      sorting_weight: 50
 
     - id: logger_group_controls
       name: "🛠️ CONTROLS"
-      sorting_weight: 50
+      sorting_weight: 60
 
     - id: logger_group_firmware
       name: "📋 FIRMWARE / DEBUG"
-      sorting_weight: 60
+      sorting_weight: 70
 
 
 # ============================================================
