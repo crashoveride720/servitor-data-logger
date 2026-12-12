@@ -339,3 +339,107 @@ The server dashboard independently displayed all four committed rides with the s
 After the multi-ride test, the production `esp32-s3-offload-fix` branch was retained with automatic Wi-Fi offload on connection and a five-minute retry. The Remote Recording Toggle was moved into the CAN TESTING web-server group, and the CAN Test Packet button was removed. The user then compiled and flashed that production-branch firmware successfully.
 
 The `develop` branch was subsequently fast-forwarded to the production working-branch commit. This section records the test evidence for the multi-ride and recovery implementation; it does not claim that the hard-power-loss or motorcycle-integration tests are complete.
+
+
+## December 11, 2026 — new ESP32-S3 board/transceiver CAN receive validation
+
+**Result: PASS — 2,000-frame and 8,000-frame mixed-profile synthetic CAN tests completed with all records received, queued, committed by the server, and receipt-verified.** The 2,000-frame diagnostic snapshot showed zero CAN bus errors. This is the first successful full-count 8,000-frame result after the controller-board/transceiver hardware change and the switch from ESP32 TWAI `LISTENONLY` to `NO_ACK`.
+
+### Hardware changes under test
+
+The receive-path hardware was changed from the earlier UIICPAL ESP32-S3 N16R8 development-board setup to the **Edgehax S3 Pro ESP32-S3-WROOM-1 N16R8** board, using its onboard microSD socket. The CAN transceiver module was also changed to the **TK109 SN65HVD230** module.
+
+Current firmware pin assignments on branch `possible-hardware`:
+
+| Function | ESP32-S3 GPIO |
+|---|---:|
+| CAN TX → transceiver CTX | GPIO1 |
+| CAN RX ← transceiver CRX | GPIO6 |
+| SD SPI CLK | GPIO12 |
+| SD SPI MOSI | GPIO11 |
+| SD SPI MISO | GPIO13 |
+| SD SPI CS | GPIO10 |
+| Recording button | GPIO4 |
+| Status LED | GPIO5 |
+
+The CAN controller remains configured for 500 kbps. The CAN receive queue is 128 entries and `max_frames_per_loop` is 200. The SD writer queue is configured to 64 entries.
+
+### Configuration change
+
+The key firmware change was the ESP32 TWAI operating mode:
+
+- Previous mode: `LISTENONLY`.
+- Tested mode: `NO_ACK`.
+
+The Waveshare USB-CAN Adapter Model A remained the traffic source. For these tests the ESP32-S3 logger was configured in `NO_ACK`; the Waveshare adapter was not changed to NO_ACK as part of this comparison.
+
+### Investigation and test sequence
+
+1. With the new board/transceiver setup and logger in `LISTENONLY`, the CAN Bus Error Count increased by exactly 16 as soon as a traffic-generation test began. It remained at that value during the test and increased by another 16 at the start of each subsequent test. Leaving the logger recording without bus traffic did not increase the counter.
+2. Two separate 8,000-frame mixed-profile tests in the earlier configuration each produced exactly 1,021 CSV records. This repeatable result prompted investigation of the CAN receive path rather than further SD/offload changes.
+3. The ESPHome CAN mode was changed from `LISTENONLY` to `NO_ACK`. No SD queue, CAN receive queue, GPIO, or callback changes were made for this comparison.
+4. A 2,000-frame mixed-profile test was run with seed 1234. The logger received and queued all 2,000 frames. The dashboard showed CAN Bus Error Count = 0, CAN TX Failed Count = 0, SD Dropped Writes = 0, and SD Physical Writes Failed = 0. The server committed 2,000 records (48.4 KB), verified the receipt, and the logger confirmed CSV deletion.
+5. An 8,000-frame mixed-profile test was run with the same seed and profile used for the earlier 8K comparison. The logger's offload log reported a verified receipt for 8,000 records and confirmed CSV deletion. The server showed 8,000 records (195.5 KB).
+
+### 8,000-frame command
+
+Run from the host in `~/USB-CAN-A`:
+
+```bash
+python3 can_traffic_generator.py \
+  --transmit \
+  --device /dev/ttyUSB1 \
+  --bitrate 500000 \
+  --profile mixed \
+  --count 8000 \
+  --seed 1234
+```
+
+Generator-reported completion:
+- Frames completed by serial-write accounting: 8,000.
+- Generator errors: 0.
+- Elapsed time: 372.7 seconds.
+- Average reported rate: 21.46 frames/second.
+
+The generator's count reflects successful serial writes to the adapter, not an independent CAN ACK measurement. Logger-side received/queued counters and the server's committed row count are separate evidence.
+
+### Results
+
+| Test | Logger received / queued | Server records | Server file size | CAN Bus Error Count | Result |
+|---|---:|---:|---:|---:|---|
+| Earlier LISTENONLY 8K tests (two runs) | Not fully reconciled in retained evidence | 1,021 each | About 25 KB each | Increased by 16 at test start | FAIL / partial capture |
+| NO_ACK mixed test | 2,000 / 2,000 | 2,000 | 48.4 KB | 0 in dashboard snapshot | PASS |
+| NO_ACK mixed test | Receipt verified for 8,000; stop log reports 8,000 records | 8,000 | 195.5 KB | Not captured in the supplied final 8K evidence | PASS |
+
+**2,000-frame server receipt / ride ID and SHA-256:**  
+`r7-0d30a9321d9e37f92718776387d8f5109d4e72f90d303d4976a115211a6b3b01`
+
+**8,000-frame server receipt / ride ID and SHA-256:**  
+`r7-2cfdb2c2cf1689617ebf8a4019a89c474ae03883fa14d00c05aed358e645d00f`
+
+For the 8,000-frame run, the device log sequence was:
+- 23:55:37 — recording stopped.
+- 23:55:40 — sequential offload worker started.
+- 23:55:46 — server receipt verified for 8,000 records; CSV deletion requested.
+- 23:55:46 — deletion confirmed.
+
+### Findings
+
+1. **The new hardware can receive and record the full 8,000-frame mixed-profile test when configured in NO_ACK mode.** The server committed exactly 8,000 rows.
+2. **The repeatable 1,021-record ceiling was not present in the NO_ACK 8K run.**
+3. **The 2,000-frame NO_ACK test showed zero CAN bus errors**, compared with the repeatable +16 increase at the start of each test in LISTENONLY mode.
+4. **The evidence strongly implicates the TWAI operating-mode change in the observed improvement**, but the comparison does not isolate every possible electrical or timing interaction. Do not claim the root cause is fully proven yet.
+5. **The SD/offload path completed successfully.** The 2K dashboard showed zero SD dropped writes and zero physical write failures; both tests received verified server receipts and confirmed local CSV deletion.
+6. **This remains synthetic bench validation.** It does not validate live R7 CAN traffic, Yamaha connector pinout, vehicle electrical compatibility, vibration, power transients, or road use.
+
+### Planned endurance tests — results pending
+
+The next planned tests are:
+- 200,000-frame random/mixed traffic run.
+- 500,000-frame random/mixed traffic overnight run.
+
+These tests have **not yet been run** and are intentionally left without results. Add the generator output, logger diagnostics, server row counts, file sizes, receipt IDs, and any reset/error observations here after completion.
+
+### Evidence and limitations
+
+This entry is based on the supplied generator output, ESPHome log excerpts, dashboard screenshot, and server ingestion rows from the December 11 test session. The 2,000-frame screenshot provides the zero-error diagnostic snapshot. The 8,000-frame log and server row establish the 8,000-record receipt and deletion, but the supplied 8K evidence does not include a final CAN Bus Error Count screenshot. Raw CSVs were deleted after server receipt verification, as configured.
