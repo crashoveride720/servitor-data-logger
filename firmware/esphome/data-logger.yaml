@@ -574,12 +574,10 @@ binary_sensor:
 # GPIO5 SINGLE RED STATUS LED
 
 output:
-  # External status LED is wired active-low on the carrier.
+  # External status LED polarity restored to original (active-high).
   - platform: ledc
     id: status_led_pwm
-    pin:
-      number: GPIO5
-      inverted: true
+    pin: GPIO5
     frequency: 1000Hz
 
   # Edgehax S3 Pro onboard indicator LEDs (manufacturer sample: GPIO40/41/42).
