@@ -49,3 +49,9 @@ The supplied YAML is preserved at `firmware/esphome/data-logger.yaml`. The corre
 ## License
 
 No license has been selected for this repository yet.
+
+## December 11, 2026 — new hardware CAN receive validation
+
+The new Edgehax S3 Pro ESP32-S3-WROOM-1 N16R8 board and TK109 SN65HVD230 CAN transceiver were validated on the bench with the ESPHome TWAI controller set to `NO_ACK` instead of `LISTENONLY`. A 2,000-frame mixed-profile run captured and queued all 2,000 records with a dashboard CAN Bus Error Count of 0. An 8,000-frame mixed-profile run then produced 8,000 server-committed records (195.5 KB), with receipt verification and confirmed local CSV deletion. The earlier repeatable 1,021-record result was not reproduced.
+
+This is synthetic bench validation, not live-bike validation. The 200,000-frame and 500,000-frame overnight endurance runs are planned; results are pending. Hardware changes, pin assignments, test procedure, evidence, and limitations are documented in [December 11 CAN receive validation](docs/BENCH_TESTING.md#december-11-2026--new-esp32-s3-boardtransceiver-can-receive-validation).
