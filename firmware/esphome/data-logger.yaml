@@ -584,31 +584,31 @@ output:
 
   # Edgehax S3 Pro onboard indicator LEDs (manufacturer sample: GPIO40/41/42).
   - platform: gpio
-    id: onboard_led_red
+    id: onboard_led_1
     pin: GPIO40
   - platform: gpio
-    id: onboard_led_green
+    id: onboard_led_2
     pin: GPIO41
   - platform: gpio
-    id: onboard_led_blue
+    id: onboard_led_3
     pin: GPIO42
 
 switch:
   # The three onboard indicator LEDs are discrete GPIO outputs, not RGB channels.
   # Toggle them together as a single board-identification indicator.
   - platform: template
-    name: "Board Identification LEDs"
+    name: "Board Identification LED"
     id: board_identification_led
     optimistic: true
     restore_mode: ALWAYS_OFF
     turn_on_action:
-      - output.turn_on: onboard_led_red
-      - output.turn_on: onboard_led_green
-      - output.turn_on: onboard_led_blue
+      - output.turn_on: onboard_led_1
+      - output.turn_on: onboard_led_2
+      - output.turn_on: onboard_led_3
     turn_off_action:
-      - output.turn_off: onboard_led_red
-      - output.turn_off: onboard_led_green
-      - output.turn_off: onboard_led_blue
+      - output.turn_off: onboard_led_1
+      - output.turn_off: onboard_led_2
+      - output.turn_off: onboard_led_3
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
