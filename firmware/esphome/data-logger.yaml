@@ -593,15 +593,22 @@ output:
     id: onboard_led_blue
     pin: GPIO42
 
-light:
-  - platform: rgb
-    name: "Board Identification LED"
+switch:
+  # The three onboard indicator LEDs are discrete GPIO outputs, not RGB channels.
+  # Toggle them together as a single board-identification indicator.
+  - platform: template
+    name: "Board Identification LEDs"
     id: board_identification_led
-    red: onboard_led_red
-    green: onboard_led_green
-    blue: onboard_led_blue
+    optimistic: true
     restore_mode: ALWAYS_OFF
-    default_transition_length: 0s
+    turn_on_action:
+      - output.turn_on: onboard_led_red
+      - output.turn_on: onboard_led_green
+      - output.turn_on: onboard_led_blue
+    turn_off_action:
+      - output.turn_off: onboard_led_red
+      - output.turn_off: onboard_led_green
+      - output.turn_off: onboard_led_blue
     web_server:
       sorting_group_id: logger_group_hardware
       sorting_weight: 10
