@@ -574,13 +574,37 @@ binary_sensor:
 # GPIO5 SINGLE RED STATUS LED
 
 output:
+  # External status LED is wired active-low on the carrier.
   - platform: ledc
     id: status_led_pwm
-    pin: GPIO5
+    pin:
+      number: GPIO5
+      inverted: true
     frequency: 1000Hz
 
-# The S3 Pro pinout assigns GPIO48 to the display interface, not an identification LED.
-# The old GPIO48 WS2812 entity is intentionally omitted on this board.
+  # Edgehax S3 Pro onboard indicator LEDs (manufacturer sample: GPIO40/41/42).
+  - platform: gpio
+    id: onboard_led_red
+    pin: GPIO40
+  - platform: gpio
+    id: onboard_led_green
+    pin: GPIO41
+  - platform: gpio
+    id: onboard_led_blue
+    pin: GPIO42
+
+light:
+  - platform: rgb
+    name: "Board Identification LED"
+    id: board_identification_led
+    red: onboard_led_red
+    green: onboard_led_green
+    blue: onboard_led_blue
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    web_server:
+      sorting_group_id: logger_group_hardware
+      sorting_weight: 10
 
 number:
   - platform: template
