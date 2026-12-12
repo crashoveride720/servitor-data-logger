@@ -979,7 +979,7 @@ canbus:
     rx_pin: GPIO6
     can_id: 0x123
     bit_rate: 500kbps
-    mode: LISTENONLY
+    mode: NO_ACK
     rx_queue_len: 128
     max_frames_per_loop: 200
 
