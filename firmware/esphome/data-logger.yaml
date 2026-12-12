@@ -122,11 +122,11 @@ globals:
 sd_spi_card:
   id: sd
   # Edgehax S3 Pro onboard microSD slot, using the socket's SD pins in SPI mode:
-  # DAT3/CS=GPIO9, CMD/MOSI=GPIO10, DAT0/MISO=GPIO11, CLK=GPIO12
+  # CS=GPIO10 (FSPICS0), MOSI=GPIO11 (FSPID), CLK=GPIO12 (FSPICLK), MISO=GPIO13 (FSPIQ)
   clk_pin: GPIO12
-  mosi_pin: GPIO10
-  miso_pin: GPIO11
-  cs_pin: GPIO9
+  mosi_pin: GPIO11
+  miso_pin: GPIO13
+  cs_pin: GPIO10
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 4000
