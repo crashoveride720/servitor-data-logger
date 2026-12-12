@@ -121,10 +121,11 @@ globals:
 
 sd_spi_card:
   id: sd
-  clk_pin: GPIO8
-  mosi_pin: GPIO12
-  miso_pin: GPIO10
-  cs_pin: GPIO11
+  # S3 Pro onboard microSD slot (SPI wiring from board pinout)
+  clk_pin: GPIO12
+  mosi_pin: GPIO11
+  miso_pin: GPIO13
+  cs_pin: GPIO10
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 4000
@@ -936,8 +937,8 @@ safe_mode:
 canbus:
   - platform: esp32_can
     id: datalogger_can
-    tx_pin: GPIO13
-    rx_pin: GPIO14
+    tx_pin: GPIO1
+    rx_pin: GPIO6
     can_id: 0x123
     bit_rate: 500kbps
     mode: NORMAL
