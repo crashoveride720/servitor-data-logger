@@ -149,6 +149,8 @@ logger:
   level: INFO
   logs:
     sd_spi_card: INFO
+    esp32_can: DEBUG
+    canbus: DEBUG
 
 debug:
   update_interval: 30s
@@ -321,6 +323,93 @@ sensor:
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 10
+
+  # TEMPORARY CAN CONTROLLER DIAGNOSTICS
+  # Read directly from ESPHome's ESP32 TWAI status API.
+
+  - platform: template
+    name: "CAN Bus Off"
+    id: can_bus_off_sensor
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return status.bus_off ? 1.0f : 0.0f;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 15
+
+  - platform: template
+    name: "CAN RX Error Counter"
+    id: can_rx_error_counter
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return (float) status.rx_error_counter;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 16
+
+  - platform: template
+    name: "CAN TX Error Counter"
+    id: can_tx_error_counter
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return (float) status.tx_error_counter;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 17
+
+  - platform: template
+    name: "CAN Bus Error Count"
+    id: can_bus_error_count
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return status.bus_error_count == UINT32_MAX ? NAN : (float) status.bus_error_count;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 18
+
+  - platform: template
+    name: "CAN RX Missed Count"
+    id: can_rx_missed_count
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return status.rx_missed_count == UINT32_MAX ? NAN : (float) status.rx_missed_count;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 19
+
+  - platform: template
+    name: "CAN RX Overrun Count"
+    id: can_rx_overrun_count
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return status.rx_overrun_count == UINT32_MAX ? NAN : (float) status.rx_overrun_count;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 20
+
+  - platform: template
+    name: "CAN TX Failed Count"
+    id: can_tx_failed_count
+    lambda: |-
+      auto status = id(datalogger_can)->get_status();
+      return status.tx_failed_count == UINT32_MAX ? NAN : (float) status.tx_failed_count;
+    update_interval: 1s
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 21
 
   # SD CARD DIAGNOSTICS
 
