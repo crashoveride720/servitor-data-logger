@@ -20,12 +20,12 @@ static constexpr uint32_t YIELD_EVERY_CHUNKS = 64;
 static const char *json_value_(const char *json, const char *key) {
   char quoted[40]; const size_t n = strlen(key);
   if (n + 3 > sizeof(quoted)) return nullptr;
-  quoted[0]='"'; memcpy(quoted+1,key,n); quoted[n+1]='"'; quoted[n+2]='\\0';
+  quoted[0]='"'; memcpy(quoted+1,key,n); quoted[n+1]='"'; quoted[n+2]='\0';
   const char *p=strstr(json,quoted); if (!p) return nullptr;
   p += n+2;
-  while (*p==' '||*p=='\\t'||*p=='\\r'||*p=='\\n') ++p;
+  while (*p==' '||*p=='\t'||*p=='\r'||*p=='\n') ++p;
   if (*p++!=':') return nullptr;
-  while (*p==' '||*p=='\\t'||*p=='\\r'||*p=='\\n') ++p;
+  while (*p==' '||*p=='\t'||*p=='\r'||*p=='\n') ++p;
   return p;
 }
 static bool verify_receipt_(const char *json,const char *hash,uint32_t rows) {
@@ -35,7 +35,7 @@ static bool verify_receipt_(const char *json,const char *hash,uint32_t rows) {
   const char *e=strchr(r,'"'); if (!e||size_t(e-r)!=strlen(hash)||strncmp(r,hash,strlen(hash))) return false;
   const char *v=json_value_(json,"can_records"); if (!v||*v<'0'||*v>'9') return false;
   char *end=nullptr; unsigned long count=strtoul(v,&end,10);
-  if (end==v||(*end!=','&&*end!='}'&&*end!=' '&&*end!='\\r'&&*end!='\\n')) return false;
+  if (end==v||(*end!=','&&*end!='}'&&*end!=' '&&*end!='\r'&&*end!='\n')) return false;
   return count==rows;
 }
 void R7Offload::dump_config() {
@@ -96,7 +96,7 @@ bool R7Offload::upload_file_(const std::string &path) {
   while(ok) {
     size_t n=0; bool eof=false;
     if(!sd_->read_file_chunk(f,buf,CHUNK,&n,&eof)){ok=false;break;}
-    for(size_t i=0;i<n;++i) if(buf[i]=='\\n') ++rows;
+    for(size_t i=0;i<n;++i) if(buf[i]=='\n') ++rows;
     if(n&&mbedtls_sha256_update(&sha,buf,n)!=0){ok=false;break;}
     ++hash_chunks;
     if(eof||n==0) break;
@@ -212,7 +212,7 @@ bool R7Offload::upload_file_(const std::string &path) {
         response_complete=true;
       }
     }
-    response[len]='\\0';
+    response[len]='\0';
     const int64_t read_ms=(esp_timer_get_time()-read_start_us)/1000;
     ESP_LOGI(TAG,"HTTP response body: %u bytes, complete=%s, elapsed=%" PRId64 " ms",
              (unsigned)len,YESNO(response_complete),read_ms);
