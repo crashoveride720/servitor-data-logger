@@ -146,11 +146,11 @@ sd_spi_card:
 # ============================================================
 
 logger:
-  level: DEBUG
+  level: INFO
   logs:
     sd_spi_card: INFO
-    esp32_can: DEBUG
-    canbus: DEBUG
+    esp32_can: INFO
+    canbus: INFO
 debug:
   update_interval: 30s
 
