@@ -174,7 +174,7 @@ bool R7Offload::upload_file_(const std::string &path) {
     const int transport_errno=esp_http_client_get_errno(client);
     ESP_LOGI(TAG,"HTTP headers phase: result=%" PRId64 ", status=%d, errno=%d, elapsed=%" PRId64 " ms",
              response_content_length,status,transport_errno,headers_ms);
-    response_ok=(response_content_length>=0 && status==200);
+    response_ok=(status==200); // Unknown content length is valid for chunked responses.
     if(!response_ok) {
       ESP_LOGW(TAG,"HTTP response headers failed or unexpected status for %s (result=%" PRId64 ", HTTP %d, errno=%d)",
                path.c_str(),response_content_length,status,transport_errno);
