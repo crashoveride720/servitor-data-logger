@@ -2,6 +2,8 @@
 #ifdef USE_ESP32
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
+#include "esp_timer.h"
+#include "esp_err.h"
 #include "mbedtls/sha256.h"
 #include <cstdio>
 #include <cstring>
@@ -12,17 +14,18 @@
 
 namespace esphome { namespace r7_offload {
 static const char *const TAG = "r7_offload";
-static constexpr size_t CHUNK = 1024;
+static constexpr size_t CHUNK = 4096;
+static constexpr uint32_t YIELD_EVERY_CHUNKS = 64;
 
 static const char *json_value_(const char *json, const char *key) {
   char quoted[40]; const size_t n = strlen(key);
   if (n + 3 > sizeof(quoted)) return nullptr;
-  quoted[0]='"'; memcpy(quoted+1,key,n); quoted[n+1]='"'; quoted[n+2]='\0';
+  quoted[0]='"'; memcpy(quoted+1,key,n); quoted[n+1]='"'; quoted[n+2]='\\0';
   const char *p=strstr(json,quoted); if (!p) return nullptr;
   p += n+2;
-  while (*p==' '||*p=='\t'||*p=='\r'||*p=='\n') ++p;
+  while (*p==' '||*p=='\\t'||*p=='\\r'||*p=='\\n') ++p;
   if (*p++!=':') return nullptr;
-  while (*p==' '||*p=='\t'||*p=='\r'||*p=='\n') ++p;
+  while (*p==' '||*p=='\\t'||*p=='\\r'||*p=='\\n') ++p;
   return p;
 }
 static bool verify_receipt_(const char *json,const char *hash,uint32_t rows) {
@@ -32,7 +35,7 @@ static bool verify_receipt_(const char *json,const char *hash,uint32_t rows) {
   const char *e=strchr(r,'"'); if (!e||size_t(e-r)!=strlen(hash)||strncmp(r,hash,strlen(hash))) return false;
   const char *v=json_value_(json,"can_records"); if (!v||*v<'0'||*v>'9') return false;
   char *end=nullptr; unsigned long count=strtoul(v,&end,10);
-  if (end==v||(*end!=','&&*end!='}'&&*end!=' '&&*end!='\r'&&*end!='\n')) return false;
+  if (end==v||(*end!=','&&*end!='}'&&*end!=' '&&*end!='\\r'&&*end!='\\n')) return false;
   return count==rows;
 }
 void R7Offload::dump_config() {
@@ -71,9 +74,6 @@ bool R7Offload::upload_file_(const std::string &path) {
   const size_t size=sd_->file_size(path);
   if (!size) {
     if (!sd_->file_exists(path)) return true;
-    // A power cut immediately after creating a ride can leave an empty CSV.
-    // It contains no CAN records, so remove it rather than letting it block
-    // every later ride in the sequential upload queue.
     ESP_LOGW(TAG,"%s is empty; deleting zero-record file",path.c_str());
     if (!sd_->delete_file(path)) return false;
     for (uint32_t i=0;i<100&&sd_->pending_writes()!=0;++i) vTaskDelay(pdMS_TO_TICKS(100));
@@ -86,53 +86,145 @@ bool R7Offload::upload_file_(const std::string &path) {
   FILE *f=sd_->open_read_file(path);
   if (!f) { ESP_LOGE(TAG,"Cannot open %s",path.c_str()); return false; }
   auto *buf=new(std::nothrow) uint8_t[CHUNK];
-  if (!buf) { sd_->close_read_file(f); return false; }
+  if (!buf) { sd_->close_read_file(f); ESP_LOGE(TAG,"Buffer allocation failed; retaining %s",path.c_str()); return false; }
+
+  // Hash the file without a delay on every 1 KB read. Yield only periodically
+  // so the offload task does not monopolize the CPU.
+  const int64_t hash_start_us=esp_timer_get_time();
   mbedtls_sha256_context sha; mbedtls_sha256_init(&sha);
-  bool ok=mbedtls_sha256_starts(&sha,0)==0; uint32_t rows=0;
+  bool ok=mbedtls_sha256_starts(&sha,0)==0; uint32_t rows=0, hash_chunks=0;
   while(ok) {
     size_t n=0; bool eof=false;
     if(!sd_->read_file_chunk(f,buf,CHUNK,&n,&eof)){ok=false;break;}
-    for(size_t i=0;i<n;++i) if(buf[i]=='\n') ++rows;
+    for(size_t i=0;i<n;++i) if(buf[i]=='\\n') ++rows;
     if(n&&mbedtls_sha256_update(&sha,buf,n)!=0){ok=false;break;}
-    if(eof||n==0) break; vTaskDelay(1);
+    ++hash_chunks;
+    if(eof||n==0) break;
+    if((hash_chunks % YIELD_EVERY_CHUNKS)==0) taskYIELD();
   }
   uint8_t digest[32];
   if(ok&&mbedtls_sha256_finish(&sha,digest)!=0) ok=false;
   mbedtls_sha256_free(&sha);
+  const int64_t hash_ms=(esp_timer_get_time()-hash_start_us)/1000;
   if(!ok||rows==0||!sd_->seek_read_file(f,0)) {
     delete[] buf; sd_->close_read_file(f); ESP_LOGE(TAG,"Hash/row validation failed for %s",path.c_str()); return false;
   }
   char hex[65]; for(size_t i=0;i<32;++i) snprintf(hex+i*2,3,"%02x",digest[i]); hex[64]=0;
+  ESP_LOGI(TAG,"Prepared %s: %u bytes, %" PRIu32 " rows; SHA-256 in %" PRId64 " ms",
+           path.c_str(),(unsigned)size,rows,hash_ms);
+
   const std::string ride_id=std::string("r7-")+hex, url=url_base_+"/"+ride_id;
   esp_http_client_config_t cfg={}; cfg.url=url.c_str(); cfg.timeout_ms=30000; cfg.disable_auto_redirect=true;
   esp_http_client_handle_t client=esp_http_client_init(&cfg);
-  if(!client){delete[] buf;sd_->close_read_file(f);return false;}
+  if(!client){delete[] buf;sd_->close_read_file(f);ESP_LOGE(TAG,"HTTP client init failed; retaining %s",path.c_str());return false;}
   esp_http_client_set_method(client,HTTP_METHOD_POST);
   const std::string auth=std::string("Bearer ")+token_;
   esp_http_client_set_header(client,"Authorization",auth.c_str());
   esp_http_client_set_header(client,"Content-Type","text/csv");
   esp_http_client_set_header(client,"X-Content-SHA256",hex);
-  bool upload_ok=esp_http_client_open(client,size)==ESP_OK;
+
+  const int64_t open_start_us=esp_timer_get_time();
+  esp_err_t open_err=esp_http_client_open(client,size);
+  const int64_t open_ms=(esp_timer_get_time()-open_start_us)/1000;
+  bool upload_ok=(open_err==ESP_OK);
+  if(!upload_ok) {
+    ESP_LOGW(TAG,"HTTP open failed for %s: %s (0x%x), errno=%d, elapsed=%" PRId64 " ms",
+             path.c_str(),esp_err_to_name(open_err),(unsigned)open_err,
+             esp_http_client_get_errno(client),open_ms);
+  } else {
+    ESP_LOGI(TAG,"HTTP connection opened in %" PRId64 " ms; sending %u bytes",
+             open_ms,(unsigned)size);
+  }
+
+  const int64_t send_start_us=esp_timer_get_time();
+  size_t total_sent=0; uint32_t send_chunks=0;
   while(upload_ok) {
     size_t n=0; bool eof=false;
-    if(!sd_->read_file_chunk(f,buf,CHUNK,&n,&eof)){upload_ok=false;break;}
-    if(n==0){if(!eof)upload_ok=false;break;}
+    if(!sd_->read_file_chunk(f,buf,CHUNK,&n,&eof)){upload_ok=false;ESP_LOGW(TAG,"SD read failed during upload at %u/%u bytes",(unsigned)total_sent,(unsigned)size);break;}
+    if(n==0){if(!eof){upload_ok=false;ESP_LOGW(TAG,"Unexpected empty SD read during upload");}break;}
     size_t sent=0;
-    while(sent<n){int w=esp_http_client_write(client,reinterpret_cast<const char*>(buf+sent),n-sent);
-      if(w<=0){upload_ok=false;break;} sent+=size_t(w);}
-    if(eof)break; vTaskDelay(1);
+    while(sent<n) {
+      int w=esp_http_client_write(client,reinterpret_cast<const char*>(buf+sent),n-sent);
+      if(w<=0) {
+        upload_ok=false;
+        ESP_LOGW(TAG,"HTTP body write failed at %u/%u bytes: write=%d errno=%d",
+                 (unsigned)(total_sent+sent),(unsigned)size,w,esp_http_client_get_errno(client));
+        break;
+      }
+      sent+=size_t(w);
+    }
+    total_sent+=sent; ++send_chunks;
+    if(!upload_ok||eof) break;
+    if((send_chunks % YIELD_EVERY_CHUNKS)==0) taskYIELD();
   }
+  const int64_t send_ms=(esp_timer_get_time()-send_start_us)/1000;
+  ESP_LOGI(TAG,"HTTP body phase: %u/%u bytes in %" PRId64 " ms (%" PRIu32 " chunks)",
+           (unsigned)total_sent,(unsigned)size,send_ms,send_chunks);
   sd_->close_read_file(f); delete[] buf;
-  if(upload_ok) esp_http_client_fetch_headers(client);
-  int status=esp_http_client_get_status_code(client);
-  char response[1024]={}; size_t len=0; bool response_ok=upload_ok&&status==200;
-  while(response_ok&&len<sizeof(response)-1){
-    int got=esp_http_client_read(client,response+len,sizeof(response)-1-len);
-    if(got==0)break; if(got<0){response_ok=false;break;} len+=size_t(got);
+
+  int64_t response_content_length=-1;
+  int status=-1;
+  bool response_ok=false;
+  char response[1024]={}; size_t len=0;
+  if(upload_ok&&total_sent==size) {
+    const int64_t headers_start_us=esp_timer_get_time();
+    response_content_length=esp_http_client_fetch_headers(client);
+    const int64_t headers_ms=(esp_timer_get_time()-headers_start_us)/1000;
+    status=esp_http_client_get_status_code(client);
+    const int transport_errno=esp_http_client_get_errno(client);
+    ESP_LOGI(TAG,"HTTP headers phase: result=%" PRId64 ", status=%d, errno=%d, elapsed=%" PRId64 " ms",
+             response_content_length,status,transport_errno,headers_ms);
+    response_ok=(response_content_length>=0 && status==200);
+    if(!response_ok) {
+      ESP_LOGW(TAG,"HTTP response headers failed or unexpected status for %s (result=%" PRId64 ", HTTP %d, errno=%d)",
+               path.c_str(),response_content_length,status,transport_errno);
+    }
+  } else if(upload_ok) {
+    response_ok=false;
+    ESP_LOGW(TAG,"HTTP body incomplete for %s: sent %u of %u bytes",
+             path.c_str(),(unsigned)total_sent,(unsigned)size);
   }
-  response[len]='\0'; esp_http_client_close(client); esp_http_client_cleanup(client);
-  if(!response_ok||len==0||!verify_receipt_(response,hex,rows)){
-    ESP_LOGW(TAG,"Upload not verified for %s (HTTP %d); retaining",path.c_str(),status); return false;
+
+  if(response_ok) {
+    const int64_t read_start_us=esp_timer_get_time();
+    bool response_complete=false;
+    while(len<sizeof(response)-1) {
+      int got=esp_http_client_read(client,response+len,sizeof(response)-1-len);
+      if(got==0) { response_complete=true; break; }
+      if(got<0) {
+        response_ok=false;
+        ESP_LOGW(TAG,"HTTP response read failed: got=%d errno=%d after %u bytes",
+                 got,esp_http_client_get_errno(client),(unsigned)len);
+        break;
+      }
+      len+=size_t(got);
+    }
+    if(response_ok&&!response_complete) {
+      char extra;
+      int got=esp_http_client_read(client,&extra,1);
+      if(got>0) {
+        response_ok=false;
+        ESP_LOGW(TAG,"HTTP response exceeds %u-byte verification buffer",unsigned(sizeof(response)-1));
+      } else if(got<0) {
+        response_ok=false;
+        ESP_LOGW(TAG,"HTTP response final read failed: errno=%d",esp_http_client_get_errno(client));
+      } else {
+        response_complete=true;
+      }
+    }
+    response[len]='\\0';
+    const int64_t read_ms=(esp_timer_get_time()-read_start_us)/1000;
+    ESP_LOGI(TAG,"HTTP response body: %u bytes, complete=%s, elapsed=%" PRId64 " ms",
+             (unsigned)len,YESNO(response_complete),read_ms);
+    response_ok=response_ok&&response_complete&&len>0;
+  }
+  const int final_errno=esp_http_client_get_errno(client);
+  esp_http_client_close(client); esp_http_client_cleanup(client);
+
+  if(!response_ok||!verify_receipt_(response,hex,rows)) {
+    ESP_LOGW(TAG,"Upload not verified for %s (HTTP %d, errno=%d); retaining",
+             path.c_str(),status,final_errno);
+    return false;
   }
   ESP_LOGI(TAG,"Verified receipt for %s (%" PRIu32 " records); deleting CSV",path.c_str(),rows);
   if(!sd_->delete_file(path)){ESP_LOGE(TAG,"Could not queue deletion for %s",path.c_str());return false;}
