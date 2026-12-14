@@ -126,6 +126,24 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: '0'
+  # Track a complete offload worker cycle so the LED only confirms
+  # success after every pending CSV has been verified and deleted.
+  - id: offload_worker_seen_busy
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_had_pending_rides
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_complete_signal_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: offload_complete_signal_start_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
 
 # ============================================================
 # SD CARD
@@ -883,6 +901,29 @@ interval:
       - lambda: |-
           const uint32_t now = millis();
 
+          // Observe the offload worker lifecycle. A completion signal is
+          // earned only when a run began with pending CSVs and every CSV
+          // has subsequently been deleted after verified server receipts.
+          const bool offload_busy = id(ride_offloader)->is_busy();
+          if (offload_busy) {
+            if (!id(offload_worker_seen_busy)) {
+              id(offload_worker_seen_busy) = true;
+              id(offload_had_pending_rides) = !id(sd)->list_csv_files().empty();
+            }
+          } else if (id(offload_worker_seen_busy)) {
+            id(offload_worker_seen_busy) = false;
+            if (id(offload_had_pending_rides) &&
+                id(sd)->pending_writes() == 0 &&
+                id(sd)->list_csv_files().empty()) {
+              id(offload_complete_signal_active) = true;
+              id(offload_complete_signal_start_ms) = now;
+              ESP_LOGI("LOGGER", "OFFLOAD COMPLETE: all pending rides verified and deleted");
+            } else if (id(offload_had_pending_rides)) {
+              ESP_LOGW("LOGGER", "OFFLOAD FINISHED WITHOUT FULL COMPLETION: pending ride CSVs remain");
+            }
+            id(offload_had_pending_rides) = false;
+          }
+
           // Apply the user-selected brightness without changing LED timing.
           const float brightness = id(status_led_brightness).state / 100.0f;
 
@@ -894,6 +935,18 @@ interval:
               id(status_led_pwm).set_level(0.0f);
             }
             return;
+          }
+
+          // Three short flashes confirm that the complete offload queue
+          // was verified by the server and every local CSV was deleted.
+          if (id(offload_complete_signal_active)) {
+            const uint32_t elapsed = (uint32_t)(now - id(offload_complete_signal_start_ms));
+            if (elapsed < 1200U) {
+              const uint32_t phase = elapsed % 400U;
+              id(status_led_pwm).set_level(phase < 150U ? brightness : 0.0f);
+              return;
+            }
+            id(offload_complete_signal_active) = false;
           }
 
           // Idle: LED off.
