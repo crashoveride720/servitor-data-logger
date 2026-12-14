@@ -4,6 +4,7 @@
 #include "esp_http_client.h"
 #include "esp_timer.h"
 #include "esp_err.h"
+#include "cJSON.h"
 #include "mbedtls/sha256.h"
 #include <cstdio>
 #include <cstring>
@@ -18,27 +19,25 @@ static constexpr size_t CHUNK = 4096;
 // Yield every 64 KiB rather than 256 KiB during hashing and upload.
 static constexpr uint32_t YIELD_EVERY_CHUNKS = 16;
 
-static const char *json_value_(const char *json, const char *key) {
-  char quoted[40]; const size_t n = strlen(key);
-  if (n + 3 > sizeof(quoted)) return nullptr;
-  quoted[0]='"'; memcpy(quoted+1,key,n); quoted[n+1]='"'; quoted[n+2]='\0';
-  const char *p=strstr(json,quoted); if (!p) return nullptr;
-  p += n+2;
-  while (*p==' '||*p=='\t'||*p=='\r'||*p=='\n') ++p;
-  if (*p++!=':') return nullptr;
-  while (*p==' '||*p=='\t'||*p=='\r'||*p=='\n') ++p;
-  return p;
+static bool verify_receipt_(const char *json, const char *hash, uint32_t rows) {
+  // Parse structured JSON instead of searching raw text for key substrings.
+  cJSON *root = cJSON_Parse(json);
+  if (root == nullptr) return false;
+
+  const cJSON *committed = cJSON_GetObjectItemCaseSensitive(root, "committed");
+  const cJSON *receipt = cJSON_GetObjectItemCaseSensitive(root, "receipt");
+  const cJSON *records = cJSON_GetObjectItemCaseSensitive(root, "can_records");
+
+  const bool valid = cJSON_IsTrue(committed) &&
+                     cJSON_IsString(receipt) && receipt->valuestring != nullptr &&
+                     strcmp(receipt->valuestring, hash) == 0 &&
+                     cJSON_IsNumber(records) && records->valueint >= 0 &&
+                     static_cast<uint32_t>(records->valueint) == rows &&
+                     records->valuedouble == static_cast<double>(rows);
+  cJSON_Delete(root);
+  return valid;
 }
-static bool verify_receipt_(const char *json,const char *hash,uint32_t rows) {
-  const char *c=json_value_(json,"committed");
-  if (!c||strncmp(c,"true",4)!=0||(c[4]!=','&&c[4]!='}'&&c[4]!=' ')) return false;
-  const char *r=json_value_(json,"receipt"); if (!r||*r++!='"') return false;
-  const char *e=strchr(r,'"'); if (!e||size_t(e-r)!=strlen(hash)||strncmp(r,hash,strlen(hash))) return false;
-  const char *v=json_value_(json,"can_records"); if (!v||*v<'0'||*v>'9') return false;
-  char *end=nullptr; unsigned long count=strtoul(v,&end,10);
-  if (end==v||(*end!=','&&*end!='}'&&*end!=' '&&*end!='\r'&&*end!='\n')) return false;
-  return count==rows;
-}
+
 void R7Offload::dump_config() {
   ESP_LOGCONFIG(TAG,"Sequential ride offload:");
   ESP_LOGCONFIG(TAG,"  Endpoint: %s",url_base_.c_str());
