@@ -520,8 +520,8 @@ The firmware exposes both lifetime-since-boot SD counters and per-recording coun
 
 - **SD Queue High Water** — peak outstanding SD write requests for the current recording.
 - **SD Run Physical Writes Successful** — successful physical/batched filesystem write operations during the current recording. This is not a CAN-frame count; append batching means one operation can persist multiple CSV rows.
-- **SD Run Physical Writes Failed** — failed physical/batched write operations during the current recording.
-- **SD Run Dropped Writes** — dropped/rejected write requests attributed to the current recording.
 - **SD Physical Writes Successful / Failed** and **SD Dropped Writes** — lifetime-since-boot counters retained for cumulative diagnostics.
+- **SD Run Physical Writes Successful** — the only duplicated write counter; it reports successful physical/batched filesystem write operations during the current recording. This is not a CAN-frame count.
+- Failed-write and dropped-write diagnostics remain cumulative only; they are not duplicated as per-run dashboard sensors. The final run snapshot log still records the per-run failed and dropped deltas alongside queue high water and successful writes.
 
 The final per-run snapshot is published after the SD writer queue drains. The obsolete SD Card Write Test, SD Test File Size, and Delete SD Test File controls/sensor have been removed; recording CSV storage and the normal writer path are unchanged.
