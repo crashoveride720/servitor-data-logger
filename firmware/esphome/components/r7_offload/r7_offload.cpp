@@ -15,7 +15,8 @@
 namespace esphome { namespace r7_offload {
 static const char *const TAG = "r7_offload";
 static constexpr size_t CHUNK = 4096;
-static constexpr uint32_t YIELD_EVERY_CHUNKS = 64;
+// Yield every 64 KiB rather than 256 KiB during hashing and upload.
+static constexpr uint32_t YIELD_EVERY_CHUNKS = 16;
 
 static const char *json_value_(const char *json, const char *key) {
   char quoted[40]; const size_t n = strlen(key);
@@ -71,6 +72,14 @@ void R7Offload::run_() {
   }
 }
 bool R7Offload::upload_file_(const std::string &path) {
+  // New-format rides retain this marker until recording has stopped, all
+  // writes have drained, and capture counters prove no frame was lost.
+  // Legacy rides without a marker remain eligible for their existing workflow.
+  const std::string incomplete_marker = path + ".incomplete";
+  if (sd_->file_exists(incomplete_marker)) {
+    ESP_LOGE(TAG, "Retaining %s: integrity marker is present", path.c_str());
+    return true;  // Skip this ride but continue processing later rides.
+  }
   const size_t size=sd_->file_size(path);
   if (!size) {
     if (!sd_->file_exists(path)) return true;
