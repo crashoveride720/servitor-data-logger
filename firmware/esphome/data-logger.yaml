@@ -418,7 +418,7 @@ sensor:
       sorting_weight: 60
 
   - platform: template
-    name: "SD Physical Writes Successful"
+    name: "SD Successful Write Batches"
     id: sd_physical_writes_successful
     lambda: return id(sd)->get_successful_writes();
     update_interval: never
@@ -428,7 +428,7 @@ sensor:
       sorting_weight: 70
 
   - platform: template
-    name: "SD Physical Writes Failed"
+    name: "SD Failed Write Batches"
     id: sd_physical_writes_failed
     lambda: return id(sd)->get_failed_writes();
     update_interval: never
@@ -438,7 +438,7 @@ sensor:
       sorting_weight: 80
 
   - platform: template
-    name: "SD Run Physical Writes Successful"
+    name: "SD Run Successful Write Batches"
     id: sd_run_physical_writes_successful
     lambda: return (float) (id(sd)->get_successful_writes() - id(ride_successful_writes_at_start));
     update_interval: never
@@ -598,6 +598,12 @@ binary_sensor:
                       ESP_LOGE("LOGGER", "Could not create a unique ride CSV; recording not started");
                       return;
                     }
+                    // Marker remains until the ride passes all completeness checks.
+                    const std::string incomplete_marker = candidate + ".incomplete";
+                    if (!id(sd)->create_empty_file(incomplete_marker)) {
+                      ESP_LOGE("LOGGER", "Could not create ride integrity marker; recording not started");
+                      return;
+                    }
                     id(active_ride_path) = candidate;
                     id(ride_frames_seen) = 0;
                     id(ride_frames_queued) = 0;
@@ -740,6 +746,12 @@ button:
                     ESP_LOGE("LOGGER", "Could not create a unique ride CSV; recording not started");
                     return;
                   }
+                  // Marker remains until the ride passes all completeness checks.
+                  const std::string incomplete_marker = candidate + ".incomplete";
+                  if (!id(sd)->create_empty_file(incomplete_marker)) {
+                    ESP_LOGE("LOGGER", "Could not create ride integrity marker; recording not started");
+                    return;
+                  }
                   id(active_ride_path) = candidate;
                   id(ride_frames_seen) = 0;
                   id(ride_frames_queued) = 0;
@@ -876,12 +888,30 @@ interval:
             - component.update: sd_run_physical_writes_successful
             - component.update: recording_csv_size
             - lambda: |-
-                ESP_LOGI("LOGGER", "RUN SD SNAPSHOT: queue_high_water=%u, writes_successful=%u, writes_failed=%u, dropped=%u, csv_size_bytes=%u",
+                const uint32_t dropped_delta = id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start);
+                const uint32_t failed_delta = id(sd)->get_failed_writes() - id(ride_failed_writes_at_start);
+                const uint32_t successful_delta = id(sd)->get_successful_writes() - id(ride_successful_writes_at_start);
+                const bool counters_match = id(ride_frames_seen) == id(ride_frames_queued);
+                const bool ride_complete = !id(ride_capture_incomplete) && counters_match &&
+                                           dropped_delta == 0 && failed_delta == 0;
+                ESP_LOGI("LOGGER", "RUN SD SNAPSHOT: queue_high_water=%u, successful_batches=%u, failed_batches=%u, dropped=%u, frames_received=%u, frames_queued=%u, csv_size_bytes=%u, complete=%s",
                          (unsigned) id(sd)->get_queue_high_water(),
-                         (unsigned) (id(sd)->get_successful_writes() - id(ride_successful_writes_at_start)),
-                         (unsigned) (id(sd)->get_failed_writes() - id(ride_failed_writes_at_start)),
-                         (unsigned) (id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start)),
-                         (unsigned) id(recording_csv_size).state);
+                         (unsigned) successful_delta, (unsigned) failed_delta,
+                         (unsigned) dropped_delta, (unsigned) id(ride_frames_seen),
+                         (unsigned) id(ride_frames_queued),
+                         (unsigned) id(recording_csv_size).state, YESNO(ride_complete));
+                if (ride_complete) {
+                  const std::string marker = id(active_ride_path) + ".incomplete";
+                  if (id(sd)->file_exists(marker)) {
+                    if (id(sd)->delete_file(marker)) {
+                      ESP_LOGI("LOGGER", "Ride integrity checks passed; clearing incomplete marker");
+                    } else {
+                      ESP_LOGE("LOGGER", "Could not queue integrity marker removal; ride will be retained");
+                    }
+                  }
+                } else {
+                  ESP_LOGE("LOGGER", "RIDE MARKED INCOMPLETE: retaining local CSV and integrity marker");
+                }
                 id(active_ride_path).clear();
                 id(ride_snapshot_pending) = false;
 
@@ -1090,7 +1120,7 @@ canbus:
                 return;
               }
               char line[96];
-              int pos = snprintf(line, sizeof(line), "%lu,0x%03lX,%u,",
+              int pos = snprintf(line, sizeof(line), "%lu,STD,0x%03lX,%u,",
                 (unsigned long) millis(), (unsigned long) can_id,
                 (unsigned int) x.size());
               for (size_t i = 0; i < x.size(); i++) {
@@ -1126,7 +1156,7 @@ canbus:
                 return;
               }
               char line[96];
-              int pos = snprintf(line, sizeof(line), "%lu,0x%03lX,%u,",
+              int pos = snprintf(line, sizeof(line), "%lu,EXT,0x%08lX,%u,",
                 (unsigned long) millis(), (unsigned long) can_id,
                 (unsigned int) x.size());
               for (size_t i = 0; i < x.size(); i++) {
