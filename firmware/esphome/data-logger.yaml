@@ -859,8 +859,6 @@ interval:
             - component.update: sd_physical_writes_successful
             - component.update: sd_physical_writes_failed
             - component.update: sd_run_physical_writes_successful
-            - component.update: sd_run_physical_writes_failed
-            - component.update: sd_run_dropped_writes
             - lambda: |-
                 ESP_LOGI("LOGGER", "RUN SD SNAPSHOT: queue_high_water=%u, writes_successful=%u, writes_failed=%u, dropped=%u",
                          (unsigned) id(sd)->get_queue_high_water(),
