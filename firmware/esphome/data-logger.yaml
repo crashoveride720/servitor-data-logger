@@ -869,15 +869,31 @@ interval:
             - component.update: sd_queue_high_water
             - component.update: sd_physical_writes_successful
             - component.update: sd_physical_writes_failed
+            - component.update: sd_run_physical_writes_successful
+            - component.update: sd_run_physical_writes_failed
+            - component.update: sd_run_dropped_writes
 
-  - interval: 30s
+  - interval: 1s
     then:
       - if:
           condition:
-            lambda: return id(recording_active);
+            lambda: return id(ride_snapshot_pending) && id(sd)->pending_writes() == 0;
           then:
+            - component.update: sd_pending_writes
+            - component.update: sd_queue_high_water
             - component.update: sd_dropped_writes
-            - component.update: sd_test_file_size
+            - component.update: sd_physical_writes_successful
+            - component.update: sd_physical_writes_failed
+            - component.update: sd_run_physical_writes_successful
+            - component.update: sd_run_physical_writes_failed
+            - component.update: sd_run_dropped_writes
+            - lambda: |-
+                ESP_LOGI("LOGGER", "RUN SD SNAPSHOT: queue_high_water=%u, writes_successful=%u, writes_failed=%u, dropped=%u",
+                         (unsigned) id(sd)->get_queue_high_water(),
+                         (unsigned) (id(sd)->get_successful_writes() - id(ride_successful_writes_at_start)),
+                         (unsigned) (id(sd)->get_failed_writes() - id(ride_failed_writes_at_start)),
+                         (unsigned) (id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start)));
+                id(ride_snapshot_pending) = false;
 
   - interval: 5min
     then:
