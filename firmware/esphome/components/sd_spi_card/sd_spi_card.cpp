@@ -43,8 +43,10 @@ void SDSPICard::setup() {
   }
 
   // 6 kB stack: FATFS plus stdio and batched append buffer.
+  // Priority 4 gives the writer more scheduling preference while keeping
+  // the task below higher-priority system/driver work.
   BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 6144, this,
-                              tskIDLE_PRIORITY + 1, &this->writer_task_);
+                              4, &this->writer_task_);
   if (ok != pdPASS) {
     ESP_LOGE(TAG, "Failed to start writer task");
     this->mark_failed();
@@ -311,9 +313,6 @@ void SDSPICard::handle_request_(const SDWriteRequest &req) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 std::string SDSPICard::full_path_(const std::string &path) const {
   if (!path.empty() && path[0] == '/')
     return this->mount_point_ + path;
