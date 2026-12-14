@@ -114,7 +114,7 @@ bool R7Offload::upload_file_(const std::string &path) {
            path.c_str(),(unsigned)size,rows,hash_ms);
 
   const std::string ride_id=std::string("r7-")+hex, url=url_base_+"/"+ride_id;
-  esp_http_client_config_t cfg={}; cfg.url=url.c_str(); cfg.timeout_ms=30000; cfg.disable_auto_redirect=true;
+  esp_http_client_config_t cfg={}; cfg.url=url.c_str(); cfg.timeout_ms=60000; cfg.disable_auto_redirect=true;
   esp_http_client_handle_t client=esp_http_client_init(&cfg);
   if(!client){delete[] buf;sd_->close_read_file(f);ESP_LOGE(TAG,"HTTP client init failed; retaining %s",path.c_str());return false;}
   esp_http_client_set_method(client,HTTP_METHOD_POST);
