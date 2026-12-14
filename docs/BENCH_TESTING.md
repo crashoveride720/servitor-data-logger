@@ -443,3 +443,72 @@ These tests have **not yet been run** and are intentionally left without results
 ### Evidence and limitations
 
 This entry is based on the supplied generator output, ESPHome log excerpts, dashboard screenshot, and server ingestion rows from the December 11 test session. The 2,000-frame screenshot provides the zero-error diagnostic snapshot. The 8,000-frame log and server row establish the 8,000-record receipt and deletion, but the supplied 8K evidence does not include a final CAN Bus Error Count screenshot. Raw CSVs were deleted after server receipt verification, as configured.
+
+## December 14, 2026 — final end-to-end validation and endurance results
+
+**Result: PASS — the current `possible-hardware` firmware completed the end-to-end bench workflow, including recording control, CAN capture, SD persistence, post-stop behavior, Wi-Fi offload, server ingestion, receipt verification, and local CSV cleanup.**
+
+This entry records the final bench validation reported on December 14. It is not a live-bike validation.
+
+### End-to-end workflow
+
+The tested operating sequence is:
+
+1. Start a ride using the recording control.
+2. Receive synthetic CAN traffic at 500 kbps.
+3. Count received frames and queue CSV records for asynchronous SD writing.
+4. Stop recording.
+5. Stop recording-specific diagnostic polling when `recording_active` becomes false. This is intentional: CAN/SD recording diagnostics are polled while a ride is active, not continuously while idle.
+6. Drain pending SD writes and process the completed CSV through the offload worker.
+7. Upload the CSV to the R7 Telemetry API.
+8. Verify the server's commit receipt, SHA-256, and record count.
+9. Delete the local CSV only after receipt verification.
+
+The user confirmed the complete workflow is now functioning end to end. The recording-specific polling stopping after recording ends is expected behavior, not a fault. The logger remains online for its controls, network connection, system diagnostics, and offload/retry functions.
+
+### Endurance results
+
+The final random/mixed synthetic CAN endurance sequence included 100,000-frame and 200,000-frame runs, followed by a 500,000-frame run.
+
+| Test | Generator-reported frames | Generator errors | Result |
+|---|---:|---:|---|
+| 100K random/mixed | 100,000 | 0 | PASS |
+| 200K random/mixed | 200,000 | 0 | PASS |
+| 500K random/mixed | 500,000 | 0 | PASS |
+
+For the 500,000-frame run:
+- Generator completion: 500,000 frames.
+- Errors: 0.
+- Elapsed time: 23,778.9 seconds.
+- Average rate: 21.03 frames/second.
+
+The 500K run was followed by sequential offload processing. The generator's completed transmission count is not, by itself, proof of logger reception; logger-side capture/queue diagnostics and server-side committed record counts remain the authoritative reconciliation points for each ride. Where a specific per-ride server count or receipt identifier was not retained in the final notes, it is intentionally not fabricated here.
+
+### Firmware and configuration notes
+
+- Working branch: `possible-hardware`.
+- Current controller: Edgehax S3 Pro ESP32-S3-WROOM-1 N16R8 with onboard microSD.
+- CAN transceiver: SN65HVD230.
+- CAN bitrate: 500 kbps.
+- TWAI mode: `NO_ACK`.
+- CAN TX/RX: GPIO1 / GPIO6.
+- SD SPI: CLK GPIO12, MOSI GPIO11, MISO GPIO13, CS GPIO10.
+- Recording button: GPIO4.
+- Status LED: GPIO5.
+- SD writer queue depth: 64.
+- CAN receive queue length: 128; `max_frames_per_loop: 200`.
+- Recording-specific diagnostic polling is gated by `recording_active`; the 1-second, 5-second, and 30-second diagnostic groups do not run while recording is stopped.
+- HTTP client timeout in the custom offload component is 60 seconds.
+
+### Findings
+
+1. The current hardware/firmware configuration passed the reported synthetic endurance sequence through 500,000 frames without generator-reported errors.
+2. Recording start/stop, SD-backed ride files, and sequential offload are functioning as an integrated workflow.
+3. Recording-specific diagnostic polling stops when recording stops, as designed.
+4. Offload remains a separate worker operation after recording has stopped; receipt verification gates local CSV deletion.
+5. These results validate the bench data path. They do not validate live Yamaha R7 CAN decoding, connector pinout, vehicle electrical compatibility, motorcycle power transients, vibration, enclosure fitment, or road-use reliability.
+
+### Evidence limitations
+
+This update is based on the user's reported test completion and the final end-to-end confirmation on December 14, 2026. The 500K generator completion figures are retained above. Exact per-ride server record totals, SHA-256 receipts, and diagnostic snapshots for every endurance run were not present in the final notes available for this documentation update. Those values should be added only from the corresponding server rows and device logs.
+
