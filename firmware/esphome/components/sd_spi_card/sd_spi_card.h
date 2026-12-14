@@ -79,6 +79,7 @@ class SDSPICard : public Component {
   uint32_t get_successful_writes() const { return this->successful_writes_.load(); }
   uint32_t get_failed_writes() const { return this->failed_writes_.load(); }
   uint32_t get_queue_high_water() const { return this->queue_high_water_.load(); }
+  void reset_queue_high_water() { this->queue_high_water_.store(0); }
 
   uint32_t pending_writes() const { return this->pending_writes_.load(); }
   FILE *open_read_file(const std::string &path);
