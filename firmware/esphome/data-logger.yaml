@@ -322,8 +322,9 @@ sensor:
     id: can_rx_frames
     icon: mdi:car-connected
     accuracy_decimals: 0
-    lambda: return 0;
+    lambda: return (float) id(ride_frames_seen);
     update_interval: never
+    accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 10
@@ -337,7 +338,7 @@ sensor:
     lambda: |-
       auto status = id(datalogger_can)->get_status();
       return status.bus_error_count == UINT32_MAX ? NAN : (float) status.bus_error_count;
-    update_interval: 1s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -349,7 +350,7 @@ sensor:
     lambda: |-
       auto status = id(datalogger_can)->get_status();
       return status.tx_failed_count == UINT32_MAX ? NAN : (float) status.tx_failed_count;
-    update_interval: 1s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -362,7 +363,7 @@ sensor:
     id: sd_dropped_writes
     lambda: |-
       return id(sd)->get_dropped_writes();
-    update_interval: 30s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -373,7 +374,7 @@ sensor:
     id: sd_test_file_size
     lambda: |-
       return (float) id(sd)->file_size("test.txt");
-    update_interval: 30s
+    update_interval: never
     accuracy_decimals: 0
     unit_of_measurement: "B"
     web_server:
@@ -384,7 +385,7 @@ sensor:
     name: "Recording CSV Size"
     id: recording_csv_size
     lambda: return (float) id(sd)->file_size(id(active_ride_path));
-    update_interval: 5s
+    update_interval: never
     accuracy_decimals: 0
     unit_of_measurement: "B"
     web_server:
@@ -395,7 +396,7 @@ sensor:
     name: "SD Pending Writes"
     id: sd_pending_writes
     lambda: return id(sd)->pending_writes();
-    update_interval: 1s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -405,7 +406,7 @@ sensor:
     name: "SD Queue High Water"
     id: sd_queue_high_water
     lambda: return id(sd)->get_queue_high_water();
-    update_interval: 5s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -415,7 +416,7 @@ sensor:
     name: "SD Physical Writes Successful"
     id: sd_physical_writes_successful
     lambda: return id(sd)->get_successful_writes();
-    update_interval: 5s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -425,7 +426,7 @@ sensor:
     name: "SD Physical Writes Failed"
     id: sd_physical_writes_failed
     lambda: return id(sd)->get_failed_writes();
-    update_interval: 5s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -435,7 +436,7 @@ sensor:
     name: "Ride Frames Received"
     id: ride_frames_received_sensor
     lambda: return (float) id(ride_frames_seen);
-    update_interval: 1s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -445,7 +446,7 @@ sensor:
     name: "Ride Frames Queued"
     id: ride_frames_queued_sensor
     lambda: return (float) id(ride_frames_queued);
-    update_interval: 1s
+    update_interval: never
     accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
@@ -844,11 +845,40 @@ button:
 # ============================================================
 
 interval:
-  # Publish the cumulative CAN count outside the per-frame receive callback.
+  # Diagnostic polling is active only during a recording.
+  # Preserve each sensor's original sampling cadence.
   - interval: 1s
     then:
-      - lambda: |-
-          id(can_rx_frames).publish_state(id(can_rx_frames_total));
+      - if:
+          condition:
+            lambda: return id(recording_active);
+          then:
+            - component.update: can_rx_frames
+            - component.update: can_bus_error_count
+            - component.update: can_tx_failed_count
+            - component.update: sd_pending_writes
+            - component.update: ride_frames_received_sensor
+            - component.update: ride_frames_queued_sensor
+
+  - interval: 5s
+    then:
+      - if:
+          condition:
+            lambda: return id(recording_active);
+          then:
+            - component.update: recording_csv_size
+            - component.update: sd_queue_high_water
+            - component.update: sd_physical_writes_successful
+            - component.update: sd_physical_writes_failed
+
+  - interval: 30s
+    then:
+      - if:
+          condition:
+            lambda: return id(recording_active);
+          then:
+            - component.update: sd_dropped_writes
+            - component.update: sd_test_file_size
 
   - interval: 5min
     then:
