@@ -90,6 +90,8 @@ class SDSPICard : public Component {
   bool close_read_file(FILE *file);
   size_t file_size(const std::string &path);
   bool file_exists(const std::string &path);
+  // Returns true for present OR unknown; only returns false when absence is confirmed.
+  bool file_exists_or_unknown(const std::string &path);
   bool create_empty_file(const std::string &path);
   std::vector<std::string> list_csv_files();
 
