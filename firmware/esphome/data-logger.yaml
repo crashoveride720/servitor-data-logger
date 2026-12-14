@@ -106,6 +106,18 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: '0'
+  - id: ride_successful_writes_at_start
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ride_failed_writes_at_start
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ride_snapshot_pending
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   - id: can_frame_seen_this_ride
     type: bool
     restore_value: no
@@ -369,18 +381,6 @@ sensor:
       sorting_weight: 20
 
   - platform: template
-    name: "SD Test File Size"
-    id: sd_test_file_size
-    lambda: |-
-      return (float) id(sd)->file_size("test.txt");
-    update_interval: never
-    accuracy_decimals: 0
-    unit_of_measurement: "B"
-    web_server:
-      sorting_group_id: logger_group_can
-      sorting_weight: 30
-
-  - platform: template
     name: "Recording CSV Size"
     id: recording_csv_size
     lambda: return (float) id(sd)->file_size(id(active_ride_path));
@@ -430,6 +430,36 @@ sensor:
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 80
+
+  - platform: template
+    name: "SD Run Physical Writes Successful"
+    id: sd_run_physical_writes_successful
+    lambda: return (float) (id(sd)->get_successful_writes() - id(ride_successful_writes_at_start));
+    update_interval: never
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 81
+
+  - platform: template
+    name: "SD Run Physical Writes Failed"
+    id: sd_run_physical_writes_failed
+    lambda: return (float) (id(sd)->get_failed_writes() - id(ride_failed_writes_at_start));
+    update_interval: never
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 82
+
+  - platform: template
+    name: "SD Run Dropped Writes"
+    id: sd_run_dropped_writes
+    lambda: return (float) (id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start));
+    update_interval: never
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 83
 
   - platform: template
     name: "Ride Frames Received"
@@ -565,6 +595,11 @@ binary_sensor:
                       ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
                       return;
                     }
+                    if (id(sd)->pending_writes() != 0 || id(ride_snapshot_pending)) {
+                      ESP_LOGW("LOGGER", "Recording start deferred: previous SD writes/snapshot are not complete (pending=%u)",
+                               (unsigned) id(sd)->pending_writes());
+                      return;
+                    }
                     std::string candidate;
                     uint32_t suffix = 0;
                     do {
@@ -583,12 +618,17 @@ binary_sensor:
                     id(ride_capture_incomplete) = false;
                     id(ride_capture_counters_valid) = true;
                     id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                    id(ride_successful_writes_at_start) = id(sd)->get_successful_writes();
+                    id(ride_failed_writes_at_start) = id(sd)->get_failed_writes();
+                    id(sd)->reset_queue_high_water();
+                    id(ride_snapshot_pending) = false;
                     id(can_frame_seen_this_ride) = false;
                     id(last_can_frame_ms) = 0;
                     id(recording_active) = true;
                     ESP_LOGI("LOGGER", "Recording STARTED: %s", id(active_ride_path).c_str());
                   } else {
                     id(recording_active) = false;
+                    id(ride_snapshot_pending) = true;
                     id(offload_after_stop) = true;
                     ESP_LOGI("LOGGER", "Recording STOPPED: %s", id(active_ride_path).c_str());
                     id(active_ride_path).clear();
@@ -698,6 +738,11 @@ button:
                     ESP_LOGW("LOGGER", "Recording start deferred while pending rides are uploading");
                     return;
                   }
+                  if (id(sd)->pending_writes() != 0 || id(ride_snapshot_pending)) {
+                    ESP_LOGW("LOGGER", "REMOTE recording start deferred: previous SD writes/snapshot are not complete (pending=%u)",
+                             (unsigned) id(sd)->pending_writes());
+                    return;
+                  }
                   std::string candidate;
                   uint32_t suffix = 0;
                   do {
@@ -716,12 +761,17 @@ button:
                   id(ride_capture_incomplete) = false;
                   id(ride_capture_counters_valid) = true;
                   id(ride_dropped_writes_at_start) = id(sd)->get_dropped_writes();
+                  id(ride_successful_writes_at_start) = id(sd)->get_successful_writes();
+                  id(ride_failed_writes_at_start) = id(sd)->get_failed_writes();
+                  id(sd)->reset_queue_high_water();
+                  id(ride_snapshot_pending) = false;
                   id(can_frame_seen_this_ride) = false;
                   id(last_can_frame_ms) = 0;
                   id(recording_active) = true;
                   ESP_LOGI("LOGGER", "REMOTE RECORDING STARTED: %s", id(active_ride_path).c_str());
                 } else {
                   id(recording_active) = false;
+                  id(ride_snapshot_pending) = true;
                   id(offload_after_stop) = true;
                   ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED: %s", id(active_ride_path).c_str());
                   id(active_ride_path).clear();
@@ -767,31 +817,6 @@ button:
       sorting_group_id: logger_group_controls
       sorting_weight: 20
 
-  # SD CARD WRITE TEST
-
-  - platform: template
-    name: "SD Card Write Test"
-    icon: mdi:content-save
-    on_press:
-      - if:
-          condition:
-            lambda: return id(sd)->is_mounted();
-          then:
-            - logger.log:
-                format: "SD TEST: Queueing test.txt write"
-                level: INFO
-            - sd_spi_card.write_file:
-                id: sd
-                path: "test.txt"
-                data: "Data Logger SD card test successful.\\n"
-          else:
-            - logger.log:
-                format: "SD TEST FAILED: Card is not mounted"
-                level: ERROR
-    web_server:
-      sorting_group_id: logger_group_controls
-      sorting_weight: 20
-
   # SD CARD UNMOUNT
 
   - platform: template
@@ -814,30 +839,6 @@ button:
     web_server:
       sorting_group_id: logger_group_controls
       sorting_weight: 30
-
-  # SD CARD FILE CLEANUP
-
-  - platform: template
-    name: "Delete SD Test File"
-    icon: mdi:delete-forever
-    on_press:
-      - if:
-          condition:
-            lambda: return id(sd)->is_mounted();
-          then:
-            - logger.log:
-                format: "SD CLEANUP: Deleting test.txt"
-                level: WARN
-            - sd_spi_card.delete_file:
-                id: sd
-                path: "test.txt"
-          else:
-            - logger.log:
-                format: "SD CLEANUP FAILED: Card is not mounted"
-                level: ERROR
-    web_server:
-      sorting_group_id: logger_group_controls
-      sorting_weight: 40
 
 # ============================================================
 # STATUS LED BEHAVIOR
