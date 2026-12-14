@@ -512,3 +512,16 @@ The 500K run was followed by sequential offload processing. The generator's comp
 
 This update is based on the user's reported test completion and the final end-to-end confirmation on December 14, 2026. The 500K generator completion figures are retained above. Exact per-ride server record totals, SHA-256 receipts, and diagnostic snapshots for every endurance run were not present in the final notes available for this documentation update. Those values should be added only from the corresponding server rows and device logs.
 
+
+
+## Per-recording SD diagnostics
+
+The firmware exposes both lifetime-since-boot SD counters and per-recording counters. At each recording start, it requires the previous SD write queue and final snapshot to be complete, captures the cumulative counter baselines, and resets the SD queue high-water mark. The run counters are calculated as cumulative-counter deltas; the underlying lifetime counters are not reset.
+
+- **SD Queue High Water** — peak outstanding SD write requests for the current recording.
+- **SD Run Physical Writes Successful** — successful physical/batched filesystem write operations during the current recording. This is not a CAN-frame count; append batching means one operation can persist multiple CSV rows.
+- **SD Run Physical Writes Failed** — failed physical/batched write operations during the current recording.
+- **SD Run Dropped Writes** — dropped/rejected write requests attributed to the current recording.
+- **SD Physical Writes Successful / Failed** and **SD Dropped Writes** — lifetime-since-boot counters retained for cumulative diagnostics.
+
+The final per-run snapshot is published after the SD writer queue drains. The obsolete SD Card Write Test, SD Test File Size, and Delete SD Test File controls/sensor have been removed; recording CSV storage and the normal writer path are unchanged.
