@@ -82,6 +82,8 @@ class SDSPICard : public Component {
   void reset_queue_high_water() { this->queue_high_water_.store(0); }
 
   uint32_t pending_writes() const { return this->pending_writes_.load(); }
+  uint32_t queued_writes() const { return this->queue_ != nullptr ? (uint32_t) uxQueueMessagesWaiting(this->queue_) : 0; }
+  uint32_t writer_active() const { return this->in_flight_writes_.load(); }
   FILE *open_read_file(const std::string &path);
   bool read_file_chunk(FILE *file, uint8_t *buffer, size_t capacity, size_t *bytes_read, bool *eof);
   bool seek_read_file(FILE *file, long offset);
@@ -124,6 +126,7 @@ class SDSPICard : public Component {
   std::atomic<uint32_t> failed_writes_{0};
   std::atomic<uint32_t> queue_high_water_{0};
   std::atomic<uint32_t> pending_writes_{0};
+  std::atomic<uint32_t> in_flight_writes_{0};
   uint32_t last_space_update_{0};
 
   sdmmc_card_t *card_{nullptr};
