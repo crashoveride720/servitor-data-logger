@@ -324,7 +324,6 @@ sensor:
     accuracy_decimals: 0
     lambda: return (float) id(ride_frames_seen);
     update_interval: never
-    accuracy_decimals: 0
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 10
