@@ -430,26 +430,6 @@ sensor:
       sorting_weight: 81
 
   - platform: template
-    name: "SD Run Physical Writes Failed"
-    id: sd_run_physical_writes_failed
-    lambda: return (float) (id(sd)->get_failed_writes() - id(ride_failed_writes_at_start));
-    update_interval: never
-    accuracy_decimals: 0
-    web_server:
-      sorting_group_id: logger_group_can
-      sorting_weight: 82
-
-  - platform: template
-    name: "SD Run Dropped Writes"
-    id: sd_run_dropped_writes
-    lambda: return (float) (id(sd)->get_dropped_writes() - id(ride_dropped_writes_at_start));
-    update_interval: never
-    accuracy_decimals: 0
-    web_server:
-      sorting_group_id: logger_group_can
-      sorting_weight: 83
-
-  - platform: template
     name: "Ride Frames Received"
     id: ride_frames_received_sensor
     lambda: return (float) id(ride_frames_seen);
@@ -858,8 +838,6 @@ interval:
             - component.update: sd_physical_writes_successful
             - component.update: sd_physical_writes_failed
             - component.update: sd_run_physical_writes_successful
-            - component.update: sd_run_physical_writes_failed
-            - component.update: sd_run_dropped_writes
 
   - interval: 30s
     then:
