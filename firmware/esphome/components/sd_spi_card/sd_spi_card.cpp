@@ -9,6 +9,7 @@
 #include <sys/unistd.h>
 #include <dirent.h>
 #include <algorithm>
+#include <cerrno>
 
 namespace esphome {
 namespace sd_spi_card {
@@ -349,6 +350,21 @@ bool SDSPICard::file_exists(const std::string &path) {
   const bool ok = stat(this->full_path_(path).c_str(), &st) == 0 && S_ISREG(st.st_mode);
   this->unlock_();
   return ok;
+}
+
+bool SDSPICard::file_exists_or_unknown(const std::string &path) {
+  if (!this->mounted_) return true;
+  if (!this->lock_(5000)) {
+    ESP_LOGW(TAG, "file_exists_or_unknown: card busy; treating state as unknown");
+    return true;
+  }
+  struct stat st;
+  const int result = stat(this->full_path_(path).c_str(), &st);
+  const int stat_errno = errno;
+  this->unlock_();
+  if (result == 0) return true;
+  // ENOENT is the only result that proves the marker is absent.
+  return stat_errno != ENOENT;
 }
 
 bool SDSPICard::create_empty_file(const std::string &path) {
