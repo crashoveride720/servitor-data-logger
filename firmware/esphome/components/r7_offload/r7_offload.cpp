@@ -75,7 +75,7 @@ bool R7Offload::upload_file_(const std::string &path) {
   // writes have drained, and capture counters prove no frame was lost.
   // Legacy rides without a marker remain eligible for their existing workflow.
   const std::string incomplete_marker = path + ".incomplete";
-  if (sd_->file_exists(incomplete_marker)) {
+  if (sd_->file_exists_or_unknown(incomplete_marker)) {
     ESP_LOGE(TAG, "Retaining %s: integrity marker is present", path.c_str());
     return true;  // Skip this ride but continue processing later rides.
   }
