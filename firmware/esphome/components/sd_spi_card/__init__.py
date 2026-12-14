@@ -86,10 +86,10 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_MOUNT_POINT, default="/sdcard"): cv.string_strict,
         cv.Optional(CONF_FORMAT_IF_MOUNT_FAILED, default=False): cv.boolean,
         cv.Optional(CONF_MAX_FILES, default=5): cv.int_range(min=1, max=20),
-        # SD-over-SPI cannot exceed SDMMC_FREQ_DEFAULT (20 MHz). Start slow;
-        # long jumper wires will not survive 20 MHz.
+        # Allow up to 40 MHz for the onboard, short-trace SD socket.
+        # Validate actual card/board stability at this rate before deployment.
         cv.Optional(CONF_FREQUENCY_KHZ, default=10000): cv.int_range(
-            min=400, max=20000
+            min=400, max=40000
         ),
         cv.Optional(CONF_QUEUE_DEPTH, default=16): cv.int_range(min=4, max=64),
         cv.Optional(CONF_SPI_HOST, default="SPI2_HOST"): cv.enum(SPI_HOSTS, upper=True),
