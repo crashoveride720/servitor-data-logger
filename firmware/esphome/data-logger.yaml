@@ -408,6 +408,26 @@ sensor:
       sorting_weight: 50
 
   - platform: template
+    name: "SD Queued Requests"
+    id: sd_queued_requests
+    lambda: return id(sd)->queued_writes();
+    update_interval: never
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 51
+
+  - platform: template
+    name: "SD Writer Active Transactions"
+    id: sd_writer_active
+    lambda: return id(sd)->writer_active();
+    update_interval: never
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: logger_group_can
+      sorting_weight: 52
+
+  - platform: template
     name: "SD Queue High Water"
     id: sd_queue_high_water
     lambda: return id(sd)->get_queue_high_water();
@@ -852,6 +872,8 @@ interval:
             - component.update: can_rx_frames
             - component.update: can_bus_error_count
             - component.update: sd_pending_writes
+            - component.update: sd_queued_requests
+            - component.update: sd_writer_active
             - component.update: ride_frames_received_sensor
             - component.update: ride_frames_queued_sensor
 
@@ -881,6 +903,8 @@ interval:
             lambda: return id(ride_snapshot_pending) && id(sd)->pending_writes() == 0;
           then:
             - component.update: sd_pending_writes
+            - component.update: sd_queued_requests
+            - component.update: sd_writer_active
             - component.update: sd_queue_high_water
             - component.update: sd_dropped_writes
             - component.update: sd_physical_writes_successful
@@ -1120,7 +1144,7 @@ canbus:
                 return;
               }
               char line[96];
-              int pos = snprintf(line, sizeof(line), "%lu,STD,0x%03lX,%u,",
+              int pos = snprintf(line, sizeof(line), "%lu,0x%03lX,%u,",
                 (unsigned long) millis(), (unsigned long) can_id,
                 (unsigned int) x.size());
               for (size_t i = 0; i < x.size(); i++) {
@@ -1156,7 +1180,7 @@ canbus:
                 return;
               }
               char line[96];
-              int pos = snprintf(line, sizeof(line), "%lu,EXT,0x%08lX,%u,",
+              int pos = snprintf(line, sizeof(line), "%lu,0x%08lX,%u,",
                 (unsigned long) millis(), (unsigned long) can_id,
                 (unsigned int) x.size());
               for (size_t i = 0; i < x.size(); i++) {
