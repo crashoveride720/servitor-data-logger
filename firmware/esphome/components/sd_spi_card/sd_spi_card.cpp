@@ -208,6 +208,7 @@ void SDSPICard::service_queue_() {
   for (;;) {
     if (xQueueReceive(this->queue_, &req, portMAX_DELAY) != pdTRUE)
       continue;
+    this->in_flight_writes_.fetch_add(1);
 
     // Coalesce consecutive appends to the same file. The CAN receive path
     // still enqueues one record per frame, but FATFS now sees one open/write/
@@ -262,6 +263,7 @@ void SDSPICard::service_queue_() {
         this->failed_writes_.fetch_add(1);
       }
       this->pending_writes_.fetch_sub(batch_count);
+      this->in_flight_writes_.fetch_sub(1);
       continue;
     }
 
@@ -276,6 +278,7 @@ void SDSPICard::service_queue_() {
     this->handle_request_(req);
     this->unlock_();
     this->pending_writes_.fetch_sub(1);
+    this->in_flight_writes_.fetch_sub(1);
   }
 }
 
