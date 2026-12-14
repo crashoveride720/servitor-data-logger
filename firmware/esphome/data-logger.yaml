@@ -141,7 +141,7 @@ sd_spi_card:
   cs_pin: GPIO10
   mount_point: "/sdcard"
   format_if_mount_failed: false
-  frequency_khz: 4000
+  frequency_khz: 40000
   queue_depth: 64
 
   total_space:
