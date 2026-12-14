@@ -2,7 +2,7 @@
 
 Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware records, engineering notes, test status, and future development.
 
-> **Prototype status:** The synthetic CAN receive → microSD CSV recording → Wi-Fi upload → server ingestion → receipt verification → local-file deletion pipeline passed a 20,000-frame mixed/random-traffic bench test on 2026-12-09, in addition to the earlier 18,000-frame endurance run. The 20,000-frame test recorded matching device receive/queue counts and server rows, zero reported SD drops or physical write failures, a verified SHA-256 receipt, and confirmed post-receipt CSV deletion. Motorcycle connector pinout, vehicle electrical compatibility, enclosure fitment, and road-use validation remain outstanding. Compiled firmware artifacts are intentionally excluded from this repository and should be generated through ESPHome Builder.
+> **Prototype status:** The current `possible-hardware` firmware has passed the reported end-to-end synthetic bench workflow: CAN receive, recording control, asynchronous microSD CSV writing, stop-state diagnostic polling behavior, Wi-Fi offload, server ingestion, receipt verification, and post-receipt local CSV deletion. Random/mixed synthetic endurance testing was reported through 500,000 frames with zero generator-reported errors (23,778.9 seconds; 21.03 frames/second). This does not validate live Yamaha R7 traffic, connector pinout, vehicle electrical compatibility, enclosure fitment, or road use. See [Bench Test Status and Findings](docs/BENCH_TESTING.md) for test scope and evidence limitations.
 
 ## Current snapshot
 
