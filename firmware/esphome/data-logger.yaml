@@ -355,18 +355,6 @@ sensor:
       sorting_group_id: logger_group_can
       sorting_weight: 18
 
-  - platform: template
-    name: "CAN TX Failed Count"
-    id: can_tx_failed_count
-    lambda: |-
-      auto status = id(datalogger_can)->get_status();
-      return status.tx_failed_count == UINT32_MAX ? NAN : (float) status.tx_failed_count;
-    update_interval: never
-    accuracy_decimals: 0
-    web_server:
-      sorting_group_id: logger_group_can
-      sorting_weight: 21
-
   # SD CARD DIAGNOSTICS
 
   - platform: template
@@ -855,7 +843,6 @@ interval:
           then:
             - component.update: can_rx_frames
             - component.update: can_bus_error_count
-            - component.update: can_tx_failed_count
             - component.update: sd_pending_writes
             - component.update: ride_frames_received_sensor
             - component.update: ride_frames_queued_sensor
