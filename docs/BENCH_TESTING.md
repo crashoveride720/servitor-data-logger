@@ -2,7 +2,7 @@
 
 ## Current status
 
-**Bench recording/offload pipeline: PASS through an approximately one-hour, 18,000-frame synthetic CAN endurance test on 2026-12-08.**
+**Current bench status: PASS — end-to-end recording/offload workflow confirmed on 2026-12-14; random/mixed synthetic endurance testing reported through 500,000 frames with zero generator-reported errors.**
 
 These tests validate synthetic CAN receive, asynchronous microSD recording, CSV generation, Wi-Fi upload, server ingestion, receipt verification, and post-receipt local-file deletion. They do not validate Yamaha R7 connector pinout, vehicle electrical compatibility, live-bike CAN traffic, vibration, motorcycle power transients, or road-use reliability. Enclosure fitment and motorcycle connector pinning remain outstanding.
 
