@@ -923,7 +923,7 @@ interval:
                          (unsigned) successful_delta, (unsigned) failed_delta,
                          (unsigned) dropped_delta, (unsigned) id(ride_frames_seen),
                          (unsigned) id(ride_frames_queued),
-                         (unsigned) id(recording_csv_size).state, YESNO(ride_complete));
+                         (unsigned) id(recording_csv_size).state, (ride_complete ? "YES" : "NO"));
                 if (ride_complete) {
                   const std::string marker = id(active_ride_path) + ".incomplete";
                   if (id(sd)->file_exists(marker)) {
