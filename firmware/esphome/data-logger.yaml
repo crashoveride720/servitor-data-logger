@@ -157,7 +157,7 @@ sd_spi_card:
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 20000
-  queue_depth: 128
+  queue_depth: 64
 
   total_space:
     name: "SD Total Space"
