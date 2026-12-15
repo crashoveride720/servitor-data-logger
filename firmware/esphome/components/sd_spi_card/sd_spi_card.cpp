@@ -149,8 +149,8 @@ bool SDSPICard::append_file(const std::string &path, const char *data, size_t le
   return this->enqueue_(path, data, len, WriteMode::APPEND);
 }
 
-bool SDSPICard::flush_file(const std::string &path) {
-  return this->enqueue_(path, nullptr, 0, WriteMode::SYNC);
+bool SDSPICard::finalize_file(const std::string &path) {
+  return this->enqueue_(path, nullptr, 0, WriteMode::FINALIZE);
 }
 
 bool SDSPICard::write_file(const std::string &path, const std::string &data) {
@@ -238,8 +238,10 @@ void SDSPICard::service_queue_() {
   for (;;) {
     if (xQueueReceive(this->queue_, &req, pdMS_TO_TICKS(250)) != pdTRUE) {
       if (this->append_handle_ != nullptr && this->lock_(0)) {
-        if (!this->flush_append_file_(false))
+        if (!this->flush_append_file_(false)) {
           this->failed_writes_++;
+          this->flush_append_file_(true);
+        }
         this->unlock_();
       }
       continue;
@@ -307,6 +309,8 @@ void SDSPICard::service_queue_() {
             this->flush_append_file_(true);
           } else if ((uint32_t)(millis() - this->last_flush_ms_) >= 250U) {
             write_ok = this->flush_append_file_(false);
+            if (!write_ok)
+              this->flush_append_file_(true);
           }
         }
         this->unlock_();
@@ -341,14 +345,23 @@ void SDSPICard::service_queue_() {
 }
 
 void SDSPICard::handle_request_(const SDWriteRequest &req) {
-  if (req.mode == WriteMode::SYNC) {
-    const bool ok = this->append_handle_ == nullptr || this->append_path_ != req.path ||
-                    this->flush_append_file_(true);
-    if (ok) {
-      this->successful_writes_++;
-    } else {
+  if (req.mode == WriteMode::FINALIZE) {
+    const bool flushed = this->append_handle_ == nullptr || this->append_path_ != req.path ||
+                         this->flush_append_file_(true);
+    if (!flushed) {
       this->failed_writes_++;
+      ESP_LOGE(TAG, "Ride finalization failed while flushing %s; integrity marker retained", req.path);
+      return;
     }
+
+    const std::string marker = this->full_path_(std::string(req.path) + ".incomplete");
+    if (::remove(marker.c_str()) != 0 && errno != ENOENT) {
+      this->failed_writes_++;
+      ESP_LOGE(TAG, "Ride finalization could not remove integrity marker %s", marker.c_str());
+      return;
+    }
+    this->successful_writes_++;
+    ESP_LOGI(TAG, "Ride file finalized and integrity marker cleared: %s", req.path);
     return;
   }
 
