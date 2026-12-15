@@ -911,14 +911,10 @@ interval:
                 if (ride_complete) {
                   const std::string marker = id(active_ride_path) + ".incomplete";
                   if (id(sd)->file_exists(marker)) {
-                    if (id(sd)->flush_file(id(active_ride_path))) {
-                      if (id(sd)->delete_file(marker)) {
-                        ESP_LOGI("LOGGER", "Ride integrity checks passed; flushing CSV and clearing incomplete marker");
-                      } else {
-                        ESP_LOGE("LOGGER", "Could not queue integrity marker removal; ride will be retained");
-                      }
+                    if (id(sd)->finalize_file(id(active_ride_path))) {
+                      ESP_LOGI("LOGGER", "Ride integrity checks passed; finalization queued");
                     } else {
-                      ESP_LOGE("LOGGER", "Could not queue final CSV flush; ride will be retained");
+                      ESP_LOGE("LOGGER", "Could not queue ride finalization; integrity marker retained");
                     }
                   }
                 } else {
