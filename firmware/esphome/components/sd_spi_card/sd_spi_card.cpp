@@ -346,8 +346,9 @@ void SDSPICard::service_queue_() {
 
 void SDSPICard::handle_request_(const SDWriteRequest &req) {
   if (req.mode == WriteMode::FINALIZE) {
-    const bool flushed = this->append_handle_ == nullptr || this->append_path_ != req.path ||
-                         this->flush_append_file_(true);
+    // There is only one active append handle. Close it regardless of path
+    // so a prior incomplete ride cannot remain buffered across finalization.
+    const bool flushed = this->append_handle_ == nullptr || this->flush_append_file_(true);
     if (!flushed) {
       this->failed_writes_++;
       ESP_LOGE(TAG, "Ride finalization failed while flushing %s; integrity marker retained", req.path);
