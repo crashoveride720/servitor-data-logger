@@ -46,29 +46,36 @@ void R7Offload::dump_config() {
 bool R7Offload::start() {
   if (busy_.exchange(true)) { ESP_LOGW(TAG,"Offload already running"); return false; }
   if (!sd_||!sd_->is_mounted()) { busy_=false; ESP_LOGE(TAG,"SD unavailable; retaining rides"); return false; }
+  last_run_complete_ = false;
+  last_run_had_pending_ = false;
   if (xTaskCreate(&R7Offload::task_entry,"r7_offload",10240,this,tskIDLE_PRIORITY+2,nullptr)!=pdPASS) {
     busy_=false; ESP_LOGE(TAG,"Could not create offload worker"); return false;
   }
   ESP_LOGI(TAG,"Sequential offload worker started"); return true;
 }
 void R7Offload::task_entry(void *p) {
-  auto *self=static_cast<R7Offload *>(p); self->run_(); self->busy_=false; vTaskDelete(nullptr);
+  auto *self=static_cast<R7Offload *>(p);
+  self->last_run_complete_ = self->run_();
+  self->busy_ = false;
+  vTaskDelete(nullptr);
 }
-void R7Offload::run_() {
-  if (!sd_||!sd_->is_mounted()) return;
+bool R7Offload::run_() {
+  if (!sd_||!sd_->is_mounted()) return false;
   for (uint32_t i=0;i<100&&sd_->pending_writes()!=0;++i) vTaskDelay(pdMS_TO_TICKS(100));
-  if (sd_->pending_writes()!=0) { ESP_LOGW(TAG,"SD queue did not drain; retry later"); return; }
+  if (sd_->pending_writes()!=0) { ESP_LOGW(TAG,"SD queue did not drain; retry later"); return false; }
   auto files=sd_->list_csv_files();
-  if (files.empty()) { ESP_LOGI(TAG,"No pending ride CSV files"); return; }
+  last_run_had_pending_ = !files.empty();
+  if (files.empty()) { ESP_LOGI(TAG,"No pending ride CSV files"); return true; }
   for (const auto &path:files) {
-    if (!sd_->is_mounted()) return;
-    if (sd_->pending_writes()!=0) { ESP_LOGW(TAG,"Writes appeared; pausing queue"); return; }
+    if (!sd_->is_mounted()) return false;
+    if (sd_->pending_writes()!=0) { ESP_LOGW(TAG,"Writes appeared; pausing queue"); return false; }
     if (!upload_file_(path)) {
       ESP_LOGW(TAG,"Stopping queue after failure; remaining rides retained");
-      return;
+      return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(250));
   }
+  // A marker-protected or otherwise skipped CSV must prevent a success result.
+  return sd_->list_csv_files().empty();
 }
 bool R7Offload::upload_file_(const std::string &path) {
   // New-format rides retain this marker until recording has stopped, all
@@ -87,7 +94,6 @@ bool R7Offload::upload_file_(const std::string &path) {
     for (uint32_t i=0;i<100&&sd_->pending_writes()!=0;++i) vTaskDelay(pdMS_TO_TICKS(100));
     return sd_->pending_writes()==0 && !sd_->file_exists(path);
   }
-  vTaskDelay(pdMS_TO_TICKS(1500));
   if (sd_->pending_writes()!=0||sd_->file_size(path)!=size) {
     ESP_LOGW(TAG,"%s changed during settle; retaining",path.c_str()); return false;
   }
