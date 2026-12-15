@@ -46,7 +46,7 @@ void SDSPICard::setup() {
   // 6 kB stack: FATFS plus stdio and batched append buffer.
   // Priority 4 gives the writer more scheduling preference while keeping
   // the task below higher-priority system/driver work.
-  BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 6144, this,
+  BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 8192, this,
                               4, &this->writer_task_);
   if (ok != pdPASS) {
     ESP_LOGE(TAG, "Failed to start writer task");
@@ -142,23 +142,35 @@ bool SDSPICard::mount_() {
 // Public API — these only enqueue
 // ---------------------------------------------------------------------------
 bool SDSPICard::append_file(const std::string &path, const std::string &data) {
-  return this->enqueue_(path, data, WriteMode::APPEND);
+  return this->enqueue_(path, data.data(), data.size(), WriteMode::APPEND);
+}
+
+bool SDSPICard::append_file(const std::string &path, const char *data, size_t len) {
+  return this->enqueue_(path, data, len, WriteMode::APPEND);
+}
+
+bool SDSPICard::flush_file(const std::string &path) {
+  return this->enqueue_(path, nullptr, 0, WriteMode::SYNC);
 }
 
 bool SDSPICard::write_file(const std::string &path, const std::string &data) {
-  return this->enqueue_(path, data, WriteMode::TRUNCATE);
+  return this->enqueue_(path, data.data(), data.size(), WriteMode::TRUNCATE);
 }
 
 bool SDSPICard::delete_file(const std::string &path) {
-  return this->enqueue_(path, "", WriteMode::DELETE);
+  return this->enqueue_(path, nullptr, 0, WriteMode::DELETE);
 }
 
 bool SDSPICard::enqueue_(const std::string &path, const std::string &data, WriteMode mode) {
+  return this->enqueue_(path, data.data(), data.size(), mode);
+}
+
+bool SDSPICard::enqueue_(const std::string &path, const char *data, size_t len, WriteMode mode) {
   if (!this->mounted_ || this->queue_ == nullptr) {
     this->dropped_++;
     return false;
   }
-  if (path.size() >= SD_PATH_MAX || data.size() >= SD_DATA_MAX) {
+  if (path.size() >= SD_PATH_MAX || len >= SD_DATA_MAX || (len > 0 && data == nullptr)) {
     ESP_LOGW(TAG, "Path or data too long (max %u / %u), dropping",
              (unsigned) SD_PATH_MAX - 1, (unsigned) SD_DATA_MAX - 1);
     this->dropped_++;
@@ -167,8 +179,8 @@ bool SDSPICard::enqueue_(const std::string &path, const std::string &data, Write
 
   SDWriteRequest req = {};
   strncpy(req.path, path.c_str(), SD_PATH_MAX - 1);
-  memcpy(req.data, data.c_str(), data.size());
-  req.len = (uint16_t) data.size();
+  if (len > 0) memcpy(req.data, data, len);
+  req.len = (uint16_t) len;
   req.mode = mode;
 
   // Zero timeout: never block the caller. A full queue means the card cannot
@@ -204,11 +216,34 @@ void SDSPICard::writer_task_trampoline(void *param) {
   static_cast<SDSPICard *>(param)->service_queue_();
 }
 
+bool SDSPICard::flush_append_file_(bool close_file) {
+  if (this->append_handle_ == nullptr)
+    return true;
+
+  bool ok = fflush(this->append_handle_) == 0;
+  if (close_file) {
+    if (fclose(this->append_handle_) != 0)
+      ok = false;
+    this->append_handle_ = nullptr;
+    this->append_path_.clear();
+  }
+  this->last_flush_ms_ = millis();
+  if (!ok)
+    ESP_LOGE(TAG, "Failed to flush%s active ride file", close_file ? "/close" : "");
+  return ok;
+}
+
 void SDSPICard::service_queue_() {
   SDWriteRequest req;
   for (;;) {
-    if (xQueueReceive(this->queue_, &req, portMAX_DELAY) != pdTRUE)
+    if (xQueueReceive(this->queue_, &req, pdMS_TO_TICKS(250)) != pdTRUE) {
+      if (this->append_handle_ != nullptr && this->lock_(0)) {
+        if (!this->flush_append_file_(false))
+          this->failed_writes_++;
+        this->unlock_();
+      }
       continue;
+    }
     this->in_flight_writes_.fetch_add(1);
     // Sample the outstanding count from the consumer side as well. This
     // catches short peaks that can be missed if the writer preempts enqueue_.
@@ -246,17 +281,33 @@ void SDSPICard::service_queue_() {
       bool write_ok = false;
       if (this->lock_(5000)) {
         const std::string path = this->full_path_(req.path);
-        FILE *f = fopen(path.c_str(), "a");
-        if (f != nullptr) {
-          const size_t written = fwrite(batch, 1, batch_len, f);
-          const int close_result = fclose(f);
-          write_ok = written == batch_len && close_result == 0;
-          if (!write_ok) {
-            ESP_LOGE(TAG, "Batched append failed for %s: wrote %u of %u bytes; fclose=%d",
-                     path.c_str(), (unsigned) written, (unsigned) batch_len, close_result);
-          }
+        if (this->append_handle_ != nullptr && this->append_path_ != req.path) {
+          write_ok = this->flush_append_file_(true);
         } else {
-          ESP_LOGE(TAG, "Failed to open %s for batched append", path.c_str());
+          write_ok = true;
+        }
+
+        if (write_ok && this->append_handle_ == nullptr) {
+          this->append_handle_ = fopen(path.c_str(), "a");
+          if (this->append_handle_ != nullptr) {
+            this->append_path_ = req.path;
+            this->last_flush_ms_ = millis();
+          } else {
+            write_ok = false;
+            ESP_LOGE(TAG, "Failed to open %s for batched append", path.c_str());
+          }
+        }
+
+        if (write_ok) {
+          const size_t written = fwrite(batch, 1, batch_len, this->append_handle_);
+          write_ok = written == batch_len;
+          if (!write_ok) {
+            ESP_LOGE(TAG, "Batched append failed for %s: wrote %u of %u bytes",
+                     path.c_str(), (unsigned) written, (unsigned) batch_len);
+            this->flush_append_file_(true);
+          } else if ((uint32_t)(millis() - this->last_flush_ms_) >= 250U) {
+            write_ok = this->flush_append_file_(false);
+          }
         }
         this->unlock_();
       } else {
@@ -290,6 +341,22 @@ void SDSPICard::service_queue_() {
 }
 
 void SDSPICard::handle_request_(const SDWriteRequest &req) {
+  if (req.mode == WriteMode::SYNC) {
+    const bool ok = this->append_handle_ == nullptr || this->append_path_ != req.path ||
+                    this->flush_append_file_(true);
+    if (ok) {
+      this->successful_writes_++;
+    } else {
+      this->failed_writes_++;
+    }
+    return;
+  }
+
+  if (this->append_handle_ != nullptr && this->append_path_ == req.path) {
+    if (!this->flush_append_file_(true))
+      this->failed_writes_++;
+  }
+
   const std::string path = this->full_path_(req.path);
 
   if (req.mode == WriteMode::DELETE) {
@@ -469,6 +536,12 @@ void SDSPICard::unmount() {
 
   if (!this->lock_(5000)) {
     ESP_LOGE(TAG, "Unmount: timed out waiting for card lock");
+    return;
+  }
+
+  if (!this->flush_append_file_(true)) {
+    ESP_LOGE(TAG, "Unmount: active ride file could not be flushed; leaving card mounted");
+    this->unlock_();
     return;
   }
 
