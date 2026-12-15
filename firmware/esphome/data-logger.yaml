@@ -909,13 +909,10 @@ interval:
                          (unsigned) id(ride_frames_queued),
                          (unsigned) id(recording_csv_size).state, (ride_complete ? "YES" : "NO"));
                 if (ride_complete) {
-                  const std::string marker = id(active_ride_path) + ".incomplete";
-                  if (id(sd)->file_exists(marker)) {
-                    if (id(sd)->finalize_file(id(active_ride_path))) {
-                      ESP_LOGI("LOGGER", "Ride integrity checks passed; finalization queued");
-                    } else {
-                      ESP_LOGE("LOGGER", "Could not queue ride finalization; integrity marker retained");
-                    }
+                  if (id(sd)->finalize_file(id(active_ride_path))) {
+                    ESP_LOGI("LOGGER", "Ride integrity checks passed; finalization queued");
+                  } else {
+                    ESP_LOGE("LOGGER", "Could not queue ride finalization; integrity marker retained");
                   }
                 } else {
                   ESP_LOGE("LOGGER", "RIDE MARKED INCOMPLETE: retaining local CSV and integrity marker");
