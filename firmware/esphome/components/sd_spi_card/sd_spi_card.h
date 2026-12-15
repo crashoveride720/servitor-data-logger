@@ -31,7 +31,7 @@ namespace sd_spi_card {
 static const size_t SD_PATH_MAX = 64;
 static const size_t SD_DATA_MAX = 192;
 
-enum class WriteMode : uint8_t { APPEND, TRUNCATE, DELETE };
+enum class WriteMode : uint8_t { APPEND, TRUNCATE, DELETE, SYNC };
 
 struct SDWriteRequest {
   char path[SD_PATH_MAX];
@@ -68,6 +68,8 @@ class SDSPICard : public Component {
   // These ENQUEUE work; they do not touch the card. They return false only if
   // the queue is full or the card is not mounted.
   bool append_file(const std::string &path, const std::string &data);
+  bool append_file(const std::string &path, const char *data, size_t len);
+  bool flush_file(const std::string &path);
   bool write_file(const std::string &path, const std::string &data);
   bool delete_file(const std::string &path);
 
@@ -99,6 +101,8 @@ class SDSPICard : public Component {
   bool mount_();
   void update_space_();
   bool enqueue_(const std::string &path, const std::string &data, WriteMode mode);
+  bool enqueue_(const std::string &path, const char *data, size_t len, WriteMode mode);
+  bool flush_append_file_(bool close_file);
   void service_queue_();               // runs on the writer task
   void handle_request_(const SDWriteRequest &req);
   std::string full_path_(const std::string &path) const;
@@ -120,7 +124,7 @@ class SDSPICard : public Component {
   bool format_if_mount_failed_{false};
   uint8_t max_files_{5};
   uint32_t frequency_khz_{10000};
-  uint8_t queue_depth_{16};
+  uint8_t queue_depth_{128};
 
   bool mounted_{false};
   std::atomic<uint32_t> dropped_{0};
@@ -137,6 +141,9 @@ class SDSPICard : public Component {
   QueueHandle_t queue_{nullptr};
   SemaphoreHandle_t mutex_{nullptr};
   TaskHandle_t writer_task_{nullptr};
+  FILE *append_handle_{nullptr};
+  std::string append_path_;
+  uint32_t last_flush_ms_{0};
 
   sensor::Sensor *total_space_sensor_{nullptr};
   sensor::Sensor *used_space_sensor_{nullptr};
