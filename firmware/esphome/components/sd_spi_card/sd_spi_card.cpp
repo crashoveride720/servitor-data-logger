@@ -189,7 +189,7 @@ bool SDSPICard::enqueue_(const std::string &path, const char *data, size_t len, 
   if (xQueueSend(this->queue_, &req, 0) != pdTRUE) {
     this->pending_writes_.fetch_sub(1);
     this->dropped_++;
-    ESP_LOGW(TAG, "Write queue full, dropped (total dropped: %u)", this->dropped_.load());
+    ESP_LOGW(TAG, "Write queue full, dropped (total dropped: %lu)", (unsigned long) this->dropped_.load());
     return false;
   }
   const uint32_t pending = this->pending_writes_.load();
