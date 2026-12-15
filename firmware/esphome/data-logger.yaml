@@ -133,10 +133,6 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
-  - id: offload_had_pending_rides
-    type: bool
-    restore_value: no
-    initial_value: 'false'
   - id: offload_complete_signal_active
     type: bool
     restore_value: no
@@ -161,7 +157,7 @@ sd_spi_card:
   mount_point: "/sdcard"
   format_if_mount_failed: false
   frequency_khz: 20000
-  queue_depth: 64
+  queue_depth: 128
 
   total_space:
     name: "SD Total Space"
@@ -223,7 +219,6 @@ wifi:
           condition:
             switch.is_on: auto_wifi_offload
           then:
-            - delay: 10s
             - script.execute: offload_ride
   ssid: !secret wifi_ssid
   password: !secret wifi_password
@@ -645,12 +640,6 @@ binary_sensor:
                     id(offload_after_stop) = true;
                     ESP_LOGI("LOGGER", "Recording STOPPED: %s", id(active_ride_path).c_str());
                   }
-        - if:
-            condition:
-              lambda: return id(offload_after_stop) && id(auto_wifi_offload).state;
-            then:
-              - script.execute: offload_ride
-        - lambda: id(offload_after_stop) = false;
 
 # ============================================================
 # CONTROLS
@@ -793,12 +782,6 @@ button:
                   id(offload_after_stop) = true;
                   ESP_LOGI("LOGGER", "REMOTE RECORDING STOPPED: %s", id(active_ride_path).c_str());
                 }
-      - if:
-          condition:
-            lambda: return id(offload_after_stop) && id(auto_wifi_offload).state;
-          then:
-            - script.execute: offload_ride
-      - lambda: id(offload_after_stop) = false;
     web_server:
       sorting_group_id: logger_group_can
       sorting_weight: 120
@@ -928,10 +911,14 @@ interval:
                 if (ride_complete) {
                   const std::string marker = id(active_ride_path) + ".incomplete";
                   if (id(sd)->file_exists(marker)) {
-                    if (id(sd)->delete_file(marker)) {
-                      ESP_LOGI("LOGGER", "Ride integrity checks passed; clearing incomplete marker");
+                    if (id(sd)->flush_file(id(active_ride_path))) {
+                      if (id(sd)->delete_file(marker)) {
+                        ESP_LOGI("LOGGER", "Ride integrity checks passed; flushing CSV and clearing incomplete marker");
+                      } else {
+                        ESP_LOGE("LOGGER", "Could not queue integrity marker removal; ride will be retained");
+                      }
                     } else {
-                      ESP_LOGE("LOGGER", "Could not queue integrity marker removal; ride will be retained");
+                      ESP_LOGE("LOGGER", "Could not queue final CSV flush; ride will be retained");
                     }
                   }
                 } else {
@@ -940,7 +927,20 @@ interval:
                 id(active_ride_path).clear();
                 id(ride_snapshot_pending) = false;
 
-  - interval: 5min
+  # Immediate retry after a stopped ride has passed its SD snapshot.
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - switch.is_on: auto_wifi_offload
+              - lambda: return id(offload_after_stop) && !id(ride_snapshot_pending) && !id(recording_active) && !id(ride_offloader)->is_busy() && id(sd)->is_mounted();
+          then:
+            - script.execute: offload_ride
+
+  # Recovery scan for rides left on the SD card across a reboot.
+  - interval: 30s
     then:
       - if:
           condition:
@@ -964,16 +964,14 @@ interval:
             id(offload_worker_seen_busy) = true;
           } else if (id(offload_worker_seen_busy)) {
             id(offload_worker_seen_busy) = false;
-            if (id(offload_had_pending_rides) &&
-                id(sd)->pending_writes() == 0 &&
-                id(sd)->list_csv_files().empty()) {
+            if (id(ride_offloader)->last_run_had_pending() &&
+                id(ride_offloader)->last_run_complete()) {
               id(offload_complete_signal_active) = true;
               id(offload_complete_signal_start_ms) = now;
               ESP_LOGI("LOGGER", "OFFLOAD COMPLETE: all pending rides verified and deleted");
-            } else if (id(offload_had_pending_rides)) {
+            } else if (id(ride_offloader)->last_run_had_pending()) {
               ESP_LOGW("LOGGER", "OFFLOAD FINISHED WITHOUT FULL COMPLETION: pending ride CSVs remain");
             }
-            id(offload_had_pending_rides) = false;
           }
 
           // Apply the user-selected brightness without changing LED timing.
@@ -1038,16 +1036,15 @@ script:
               - lambda: return !id(recording_active) && !id(ride_snapshot_pending) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
               - wifi.connected:
           then:
-            - delay: 3s
-            - if:
-                condition:
-                  lambda: return !id(recording_active) && id(sd)->is_mounted() && !id(ride_offloader)->is_busy();
-                then:
-                  - lambda: |-
-                      // Snapshot whether this worker run has rides to process.
-                      id(offload_had_pending_rides) = !id(sd)->list_csv_files().empty();
-                  - r7_offload.start:
-                      id: ride_offloader
+            - r7_offload.start:
+                id: ride_offloader
+            - delay: 100ms
+            - lambda: |-
+                // Clear the stop request only after the worker actually starts,
+                // or confirms that there are no pending files to process.
+                if (id(ride_offloader)->is_busy() || id(ride_offloader)->last_run_complete()) {
+                  id(offload_after_stop) = false;
+                }
 
       - if:
           condition:
@@ -1120,8 +1117,8 @@ canbus:
     can_id: 0x123
     bit_rate: 500kbps
     mode: NO_ACK
-    rx_queue_len: 128
-    max_frames_per_loop: 200
+    rx_queue_len: 256
+    max_frames_per_loop: 64
 
     on_frame:
       # Capture every standard 11-bit CAN identifier.
@@ -1144,16 +1141,22 @@ canbus:
                 ESP_LOGE("CAN", "SD card not mounted; frame not saved");
                 return;
               }
-              char line[96];
+              char line[64];
               int pos = snprintf(line, sizeof(line), "%lu,0x%03lX,%u,",
                 (unsigned long) millis(), (unsigned long) can_id,
                 (unsigned int) x.size());
+              static constexpr char HEX[] = "0123456789ABCDEF";
+              if (pos < 0 || (size_t) pos + x.size() * 2 + 1 > sizeof(line)) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "CSV frame formatting overflow");
+                return;
+              }
               for (size_t i = 0; i < x.size(); i++) {
-                pos += snprintf(line + pos, sizeof(line) - pos, "%02X", x[i]);
+                line[pos++] = HEX[(x[i] >> 4) & 0x0F];
+                line[pos++] = HEX[x[i] & 0x0F];
               }
               line[pos++] = '\n';
-              line[pos] = '\0';
-              if (!id(sd)->append_file(id(active_ride_path), std::string(line, pos))) {
+              if (!id(sd)->append_file(id(active_ride_path), line, (size_t) pos)) {
                 id(ride_capture_incomplete) = true;
                 ESP_LOGE("CAN", "SD queue rejected CAN frame");
               } else {
@@ -1180,16 +1183,22 @@ canbus:
                 ESP_LOGE("CAN", "SD card not mounted; frame not saved");
                 return;
               }
-              char line[96];
+              char line[64];
               int pos = snprintf(line, sizeof(line), "%lu,0x%08lX,%u,",
                 (unsigned long) millis(), (unsigned long) can_id,
                 (unsigned int) x.size());
+              static constexpr char HEX[] = "0123456789ABCDEF";
+              if (pos < 0 || (size_t) pos + x.size() * 2 + 1 > sizeof(line)) {
+                id(ride_capture_incomplete) = true;
+                ESP_LOGE("CAN", "CSV frame formatting overflow");
+                return;
+              }
               for (size_t i = 0; i < x.size(); i++) {
-                pos += snprintf(line + pos, sizeof(line) - pos, "%02X", x[i]);
+                line[pos++] = HEX[(x[i] >> 4) & 0x0F];
+                line[pos++] = HEX[x[i] & 0x0F];
               }
               line[pos++] = '\n';
-              line[pos] = '\0';
-              if (!id(sd)->append_file(id(active_ride_path), std::string(line, pos))) {
+              if (!id(sd)->append_file(id(active_ride_path), line, (size_t) pos)) {
                 id(ride_capture_incomplete) = true;
                 ESP_LOGE("CAN", "SD queue rejected CAN frame");
               } else {
