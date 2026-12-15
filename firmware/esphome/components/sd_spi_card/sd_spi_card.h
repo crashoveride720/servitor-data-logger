@@ -31,7 +31,7 @@ namespace sd_spi_card {
 static const size_t SD_PATH_MAX = 64;
 static const size_t SD_DATA_MAX = 192;
 
-enum class WriteMode : uint8_t { APPEND, TRUNCATE, DELETE, SYNC };
+enum class WriteMode : uint8_t { APPEND, TRUNCATE, DELETE, FINALIZE };
 
 struct SDWriteRequest {
   char path[SD_PATH_MAX];
@@ -69,7 +69,7 @@ class SDSPICard : public Component {
   // the queue is full or the card is not mounted.
   bool append_file(const std::string &path, const std::string &data);
   bool append_file(const std::string &path, const char *data, size_t len);
-  bool flush_file(const std::string &path);
+  bool finalize_file(const std::string &path);
   bool write_file(const std::string &path, const std::string &data);
   bool delete_file(const std::string &path);
 
