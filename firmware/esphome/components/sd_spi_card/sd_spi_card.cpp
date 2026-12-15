@@ -43,7 +43,7 @@ void SDSPICard::setup() {
     return;
   }
 
-  // 6 kB stack: FATFS plus stdio and batched append buffer.
+  // 8 kB stack: FATFS plus stdio and the batched append buffer.
   // Priority 4 gives the writer more scheduling preference while keeping
   // the task below higher-priority system/driver work.
   BaseType_t ok = xTaskCreate(&SDSPICard::writer_task_trampoline, "sd_writer", 8192, this,
@@ -237,8 +237,8 @@ void SDSPICard::service_queue_() {
   SDWriteRequest req;
   for (;;) {
     if (xQueueReceive(this->queue_, &req, pdMS_TO_TICKS(250)) != pdTRUE) {
-      if (this->append_handle_ != nullptr && this->lock_(0)) {
-        if (!this->flush_append_file_(false)) {
+      if (this->lock_(0)) {
+        if (this->append_handle_ != nullptr && !this->flush_append_file_(false)) {
           this->failed_writes_++;
           this->flush_append_file_(true);
         }
@@ -254,9 +254,8 @@ void SDSPICard::service_queue_() {
     while (pending_at_dequeue > high_at_dequeue &&
            !this->queue_high_water_.compare_exchange_weak(high_at_dequeue, pending_at_dequeue)) {}
 
-    // Coalesce consecutive appends to the same file. The CAN receive path
-    // still enqueues one record per frame, but FATFS now sees one open/write/
-    // close for up to 16 records instead of one filesystem transaction each.
+    // Coalesce consecutive appends to the same file. Keep the ride CSV open
+    // across batches, flush periodically, and close it only during finalization.
     if (req.mode == WriteMode::APPEND) {
       char batch[SD_DATA_MAX * 16];
       size_t batch_len = req.len;
