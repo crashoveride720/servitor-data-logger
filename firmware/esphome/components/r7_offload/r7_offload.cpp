@@ -107,10 +107,18 @@ bool R7Offload::upload_file_(const std::string &path) {
 
   // Hash the file without a delay on every 1 KB read. Yield only periodically
   // so the offload task does not monopolize the CPU.
+  const psa_status_t psa_init_status = psa_crypto_init();
+  if (psa_init_status != PSA_SUCCESS) {
+    sd_->close_read_file(f);
+    delete[] buf;
+    ESP_LOGE(TAG, "PSA Crypto initialization failed: %d", (int) psa_init_status);
+    return false;
+  }
   const int64_t hash_start_us=esp_timer_get_time();
   psa_hash_operation_t hash_op = PSA_HASH_OPERATION_INIT;
   psa_status_t hash_status = psa_hash_setup(&hash_op, PSA_ALG_SHA_256);
   bool ok = (hash_status == PSA_SUCCESS);
+  bool hash_active = ok;
   uint32_t rows=0, hash_chunks=0;
   while(ok) {
     size_t n=0; bool eof=false;
@@ -129,8 +137,9 @@ bool R7Offload::upload_file_(const std::string &path) {
   if(ok) {
     hash_status = psa_hash_finish(&hash_op, digest, sizeof(digest), &digest_length);
     if(hash_status != PSA_SUCCESS || digest_length != sizeof(digest)) ok=false;
+    else hash_active = false;  // psa_hash_finish() terminates the operation.
   }
-  if(!ok) psa_hash_abort(&hash_op);
+  if(hash_active) psa_hash_abort(&hash_op);
   const int64_t hash_ms=(esp_timer_get_time()-hash_start_us)/1000;
   if(!ok||rows==0||!sd_->seek_read_file(f,0)) {
     delete[] buf; sd_->close_read_file(f); ESP_LOGE(TAG,"Hash/row validation failed for %s",path.c_str()); return false;
