@@ -30,7 +30,6 @@ esp32:
       include_builtin_idf_components:
         - fatfs
         - esp_http_client
-        - json
       disable_vfs_support_termios: false
       disable_vfs_support_select: false
       disable_vfs_support_dir: false
