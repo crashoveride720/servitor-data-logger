@@ -6,11 +6,11 @@ Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware reco
 
 ## Current snapshot
 
-- **Controller:** UIICPAL ESP32-S3 N16R8 development board (16 MB flash, 8 MB PSRAM, dual USB-C), as recorded in the Servitor carrier-board project.
-- **Carrier:** Servitor/Mimir ESP32-S3 carrier board, integrating CAN transceiver support, a removable SPI microSD module, GPIO screw terminals, and dedicated power input terminals.
+- **Controller:** ESP32-S3-WROOM-1 N16R8 development board (16 MB flash, 8 MB PSRAM) used in the current endurance test assembly.
+- **Storage:** Current test assembly uses the board's onboard microSD slot with a 32 GB PNY card. This differs from the earlier separate SD-module prototype.
 - **Firmware:** ESPHome 2026.11.3; ESP-IDF framework. The promoted `possible-hardware` branch contains the tested hardened implementation.
 - **Verified bench behavior:** December 14 mixed/random synthetic traffic testing completed 11 rides totaling 1,740,000 frames (three each at 10K, 20K, and 50K, plus 500K and 1M rides). All rides were ultimately server-verified and locally deleted after receipt validation. CAN errors, SD drops, and SD failed batches were zero; queue high-water peaked at 15/64. The 500K and 1M uploads needed retries after initial HTTP failures/timeouts. See [December 2026 hardened firmware and endurance testing](docs/DECEMBER_2026_ENDURANCE_TESTING.md).
-- **SD diagnostics:** Live pending writes, queue high-water, physical writer success/failure counters, per-ride received/queued frame counters, and active CSV size are exposed in the dashboard. During the 30-minute and one-hour runs, queue high water remained 1, dropped writes and physical write failures remained 0.
+- **SD diagnostics:** Live pending writes, queue high-water, physical writer success/failure counters, per-ride received/queued frame counters, and active CSV size are exposed in the dashboard. Queue high-water peaked at 15/64 in the 500K and 1M endurance runs; dropped writes and failed batches remained 0.
 - **Historian:** A separate Historian CAN transmit test reports error-passive and BUS OFF. That fault remains under investigation and is not evidence of a Data Logger receive-path failure.
 - **Mechanical fit:** 92 × 58 mm enclosure reported; board mounts on ABS standoffs. Final fit and dimensions still need confirmation against the assembled hardware.
 - **Bike connection:** Six-pin Yamaha diagnostic harness is planned/in progress. Connector pinout and electrical characteristics are **unverified**; do not connect based only on the logger's MCU GPIO configuration.
