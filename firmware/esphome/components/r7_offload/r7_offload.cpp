@@ -4,7 +4,7 @@
 #include "esp_http_client.h"
 #include "esp_timer.h"
 #include "esp_err.h"
-#include "cJSON.h"
+#include <ArduinoJson.h>
 #include "mbedtls/sha256.h"
 #include <cstdio>
 #include <cstring>
@@ -20,22 +20,25 @@ static constexpr size_t CHUNK = 4096;
 static constexpr uint32_t YIELD_EVERY_CHUNKS = 16;
 
 static bool verify_receipt_(const char *json, const char *hash, uint32_t rows) {
-  // Parse structured JSON instead of searching raw text for key substrings.
-  cJSON *root = cJSON_Parse(json);
-  if (root == nullptr) return false;
+  // ArduinoJson is supplied as an ESP-IDF managed component. Keep receipt
+  // validation strict: exact boolean, exact hash string, and an integral
+  // record count matching the number of CSV rows.
+  JsonDocument doc;
+  const DeserializationError error = deserializeJson(doc, json);
+  if (error) return false;
 
-  const cJSON *committed = cJSON_GetObjectItemCaseSensitive(root, "committed");
-  const cJSON *receipt = cJSON_GetObjectItemCaseSensitive(root, "receipt");
-  const cJSON *records = cJSON_GetObjectItemCaseSensitive(root, "can_records");
+  const JsonVariantConst committed = doc["committed"];
+  if (!committed.is<bool>() || !committed.as<bool>()) return false;
 
-  const bool valid = cJSON_IsTrue(committed) &&
-                     cJSON_IsString(receipt) && receipt->valuestring != nullptr &&
-                     strcmp(receipt->valuestring, hash) == 0 &&
-                     cJSON_IsNumber(records) && records->valueint >= 0 &&
-                     static_cast<uint32_t>(records->valueint) == rows &&
-                     records->valuedouble == static_cast<double>(rows);
-  cJSON_Delete(root);
-  return valid;
+  const char *receipt = doc["receipt"].as<const char *>();
+  if (receipt == nullptr || strcmp(receipt, hash) != 0) return false;
+
+  const JsonVariantConst records = doc["can_records"];
+  if (!records.is<double>()) return false;
+  const double record_count = records.as<double>();
+  return record_count >= 0.0 &&
+         record_count <= static_cast<double>(UINT32_MAX) &&
+         record_count == static_cast<double>(rows);
 }
 
 void R7Offload::dump_config() {
