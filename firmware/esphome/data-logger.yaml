@@ -10,7 +10,6 @@ esphome:
     - <memory>
     - <new>
     - <esp_http_client.h>
-    - <psa/crypto.h>
     - <vector>
 
   on_boot:
