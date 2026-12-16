@@ -10,7 +10,7 @@ esphome:
     - <memory>
     - <new>
     - <esp_http_client.h>
-    - <mbedtls/sha256.h>
+    - <psa/crypto.h>
     - <vector>
 
   on_boot:
@@ -30,6 +30,7 @@ esp32:
       include_builtin_idf_components:
         - fatfs
         - esp_http_client
+        - mbedtls
       disable_vfs_support_termios: false
       disable_vfs_support_select: false
       disable_vfs_support_dir: false
