@@ -5,7 +5,7 @@
 #include "esp_timer.h"
 #include "esp_err.h"
 #include <ArduinoJson.h>
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -108,20 +108,29 @@ bool R7Offload::upload_file_(const std::string &path) {
   // Hash the file without a delay on every 1 KB read. Yield only periodically
   // so the offload task does not monopolize the CPU.
   const int64_t hash_start_us=esp_timer_get_time();
-  mbedtls_sha256_context sha; mbedtls_sha256_init(&sha);
-  bool ok=mbedtls_sha256_starts(&sha,0)==0; uint32_t rows=0, hash_chunks=0;
+  psa_hash_operation_t hash_op = PSA_HASH_OPERATION_INIT;
+  psa_status_t hash_status = psa_hash_setup(&hash_op, PSA_ALG_SHA_256);
+  bool ok = (hash_status == PSA_SUCCESS);
+  uint32_t rows=0, hash_chunks=0;
   while(ok) {
     size_t n=0; bool eof=false;
     if(!sd_->read_file_chunk(f,buf,CHUNK,&n,&eof)){ok=false;break;}
     for(size_t i=0;i<n;++i) if(buf[i]=='\n') ++rows;
-    if(n&&mbedtls_sha256_update(&sha,buf,n)!=0){ok=false;break;}
+    if(n) {
+      hash_status = psa_hash_update(&hash_op, buf, n);
+      if(hash_status != PSA_SUCCESS) { ok=false; break; }
+    }
     ++hash_chunks;
     if(eof||n==0) break;
     if((hash_chunks % YIELD_EVERY_CHUNKS)==0) taskYIELD();
   }
   uint8_t digest[32];
-  if(ok&&mbedtls_sha256_finish(&sha,digest)!=0) ok=false;
-  mbedtls_sha256_free(&sha);
+  size_t digest_length=0;
+  if(ok) {
+    hash_status = psa_hash_finish(&hash_op, digest, sizeof(digest), &digest_length);
+    if(hash_status != PSA_SUCCESS || digest_length != sizeof(digest)) ok=false;
+  }
+  if(!ok) psa_hash_abort(&hash_op);
   const int64_t hash_ms=(esp_timer_get_time()-hash_start_us)/1000;
   if(!ok||rows==0||!sd_->seek_read_file(f,0)) {
     delete[] buf; sd_->close_read_file(f); ESP_LOGE(TAG,"Hash/row validation failed for %s",path.c_str()); return false;
