@@ -46,7 +46,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/crashoveride720/servitor-data-logger.git
-      ref: logger-hardening
+      ref: possible-hardware
       path: firmware/esphome/components
     components: [sd_spi_card, r7_offload]
     refresh: 0s
