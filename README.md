@@ -2,14 +2,14 @@
 
 Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware records, engineering notes, test status, and future development.
 
-> **Prototype status:** The current `possible-hardware` firmware has passed the reported end-to-end synthetic bench workflow: CAN receive, recording control, asynchronous microSD CSV writing, stop-state diagnostic polling behavior, Wi-Fi offload, server ingestion, receipt verification, and post-receipt local CSV deletion. Random/mixed synthetic endurance testing was reported through 500,000 frames with zero generator-reported errors (23,778.9 seconds; 21.03 frames/second). This does not validate live Yamaha R7 traffic, connector pinout, vehicle electrical compatibility, enclosure fitment, or road use. See [Bench Test Status and Findings](docs/BENCH_TESTING.md) for test scope and evidence limitations.
+> **Prototype status:** The hardened `possible-hardware` firmware has passed the reported end-to-end synthetic bench workflow through a 1,000,000-frame ride. The December 14 series comprised 11 rides and 1,740,000 total frames; all rides were ultimately verified by server SHA-256 receipts and deleted locally only after verification. Across the reported runs, CAN errors, SD dropped writes, and SD failed batches were all zero. The 500K and 1M uploads required retries after first-attempt HTTP failures/timeouts. This does not validate live Yamaha R7 traffic, connector pinout, vehicle electrical compatibility, or road use. See [December 2026 hardened firmware and endurance testing](docs/DECEMBER_2026_ENDURANCE_TESTING.md) and [Bench Test Status and Findings](docs/BENCH_TESTING.md) for scope and evidence limitations.
 
 ## Current snapshot
 
 - **Controller:** UIICPAL ESP32-S3 N16R8 development board (16 MB flash, 8 MB PSRAM, dual USB-C), as recorded in the Servitor carrier-board project.
 - **Carrier:** Servitor/Mimir ESP32-S3 carrier board, integrating CAN transceiver support, a removable SPI microSD module, GPIO screw terminals, and dedicated power input terminals.
-- **Firmware:** ESPHome 2026.11.2 reported by the device during the December 8 test series; ESP-IDF framework.
-- **Verified bench behavior:** Synthetic CAN traffic at 500 kbps passed fixed-frame endurance runs up to 18,000 records, a 20,000-transmission mixed/random-profile run, and a four-ride sequential-offload/recovery test totaling 9,133 server-verified records. The December 9 mixed run produced 20,000 device-received frames, 20,000 queued frames, and 20,000 server records, with zero reported SD drops, zero physical write failures, a verified SHA-256 receipt, and confirmed local CSV deletion. A separate four-file test verified sequential offload of 9,133 records across four rides, including recovery of an interrupted recording after a software reboot. The INFO logging configuration was used; no watchdog crash occurred during the run. Transient long-loop-operation warnings were observed and are documented. Details, equipment, command, branch, and findings are in [Bench Test Status and Findings](docs/BENCH_TESTING.md).
+- **Firmware:** ESPHome 2026.11.3; ESP-IDF framework. The promoted `possible-hardware` branch contains the tested hardened implementation.
+- **Verified bench behavior:** December 14 mixed/random synthetic traffic testing completed 11 rides totaling 1,740,000 frames (three each at 10K, 20K, and 50K, plus 500K and 1M rides). All rides were ultimately server-verified and locally deleted after receipt validation. CAN errors, SD drops, and SD failed batches were zero; queue high-water peaked at 15/64. The 500K and 1M uploads needed retries after initial HTTP failures/timeouts. See [December 2026 hardened firmware and endurance testing](docs/DECEMBER_2026_ENDURANCE_TESTING.md).
 - **SD diagnostics:** Live pending writes, queue high-water, physical writer success/failure counters, per-ride received/queued frame counters, and active CSV size are exposed in the dashboard. During the 30-minute and one-hour runs, queue high water remained 1, dropped writes and physical write failures remained 0.
 - **Historian:** A separate Historian CAN transmit test reports error-passive and BUS OFF. That fault remains under investigation and is not evidence of a Data Logger receive-path failure.
 - **Mechanical fit:** 92 × 58 mm enclosure reported; board mounts on ABS standoffs. Final fit and dimensions still need confirmation against the assembled hardware.
@@ -24,6 +24,7 @@ Project home for the **2025 Yamaha YZF-R7 data logger**: firmware, hardware reco
 - [Power architecture](docs/POWER_ARCHITECTURE.md)
 - [Wiring and diagnostic interface](docs/WIRING_AND_DIAGNOSTIC.md)
 - [Bench test status and findings](docs/BENCH_TESTING.md)
+- [December 2026 hardened firmware and endurance testing](docs/DECEMBER_2026_ENDURANCE_TESTING.md)
 - [Firmware build notes](docs/FIRMWARE_ARTIFACTS.md)
 - [Roadmap](docs/ROADMAP.md)
 - `firmware/esphome/data-logger.yaml` — ESPHome configuration.
@@ -50,8 +51,6 @@ The supplied YAML is preserved at `firmware/esphome/data-logger.yaml`. The corre
 
 No license has been selected for this repository yet.
 
-## December 11, 2026 — new hardware CAN receive validation
+## Historical December 11, 2026 — new hardware CAN receive validation
 
-The new Edgehax S3 Pro ESP32-S3-WROOM-1 N16R8 board and TK109 SN65HVD230 CAN transceiver were validated on the bench with the ESPHome TWAI controller set to `NO_ACK` instead of `LISTENONLY`. A 2,000-frame mixed-profile run captured and queued all 2,000 records with a dashboard CAN Bus Error Count of 0. An 8,000-frame mixed-profile run then produced 8,000 server-committed records (195.5 KB), with receipt verification and confirmed local CSV deletion. The earlier repeatable 1,021-record result was not reproduced.
-
-This is synthetic bench validation, not live-bike validation. The 200,000-frame and 500,000-frame overnight endurance runs are planned; results are pending. Hardware changes, pin assignments, test procedure, evidence, and limitations are documented in [December 11 CAN receive validation](docs/BENCH_TESTING.md#december-11-2026--new-esp32-s3-boardtransceiver-can-receive-validation).
+This section records the earlier December 11 checkpoint and is superseded by the December 14 endurance report linked above. It remains in the bench history for chronology.
