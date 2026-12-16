@@ -525,3 +525,110 @@ The firmware exposes both lifetime-since-boot SD counters and per-recording coun
 - Failed-write and dropped-write diagnostics remain cumulative only; they are not duplicated as per-run dashboard sensors. The final run snapshot log still records the per-run failed and dropped deltas alongside queue high water and successful writes.
 
 The final per-run snapshot is published after the SD writer queue drains. The obsolete SD Card Write Test, SD Test File Size, and Delete SD Test File controls/sensor have been removed; recording CSV storage and the normal writer path are unchanged.
+
+
+## December 16, 2026 — ESPHome 2026.12.0 migration, idle SD-writer optimization, and regression tests
+
+**Status: PASS — firmware compiled and flashed on the physical logger; three 1,000-frame smoke runs and three 10,000-frame regression runs completed with zero CAN errors, SD dropped writes, or failed write batches. All six rides were uploaded, server receipts were verified, and local CSV deletion was confirmed.** This is synthetic bench validation only; live R7 traffic and motorcycle integration remain untested.
+
+### Why this work was performed
+
+The previously validated firmware was built with ESPHome 2026.11.x. The ESPHome Builder environment was updated to ESPHome 2026.12.0, which selected ESP-IDF 6.1.1 and GCC 15.2.0. The first build exposed compatibility problems in the custom offload component and in the local Builder YAML:
+
+1. **Legacy cJSON header unavailable:** compilation of `r7_offload.cpp` failed on `#include "cJSON.h"`. The old ESP-IDF JSON component/header arrangement was no longer available in this ESP-IDF 6.1.1 build environment.
+2. **Receipt parsing migrated:** the offload receipt parser was moved to ArduinoJson 7.4.3, declared explicitly as a managed dependency with `cg.add_library("bblanchon/arduinojson", "7.4.3")`. The obsolete built-in `json` component declaration was removed.
+3. **Legacy Mbed TLS SHA-256 header unavailable:** the next build exposed `mbedtls/sha256.h` failures. SHA-256 in the custom offload component was migrated to the PSA Crypto API (`psa/crypto.h`), with `psa_crypto_init()`, PSA hash setup/update/finish, and operation cleanup. The ESP-IDF `mbedtls` component remains declared as a dependency.
+4. **Generated main.cpp still included the legacy header:** after the component migration, compilation still failed in ESPHome-generated `main.cpp`. The Builder log identified the active configuration as `/config/esphome/new-logger.yaml`. The repository's `firmware/esphome/data-logger.yaml` had already had the obsolete top-level include removed, but the local Builder YAML was stale and still injected `<mbedtls/sha256.h>` into generated source.
+5. **Configuration source brought back into sync:** the local Builder YAML was replaced with the current `firmware/esphome/data-logger.yaml` from `possible-hardware`. This removed the stale generated include and allowed the build to complete. This was a configuration-source mismatch, not evidence that the previously flashed firmware or its recording data path was defective.
+
+The successful build used ESPHome 2026.12.0 / ESP-IDF 6.1.1. It produced factory, OTA, and ELF artifacts. The build reported 13.2% flash use and 33.7% RAM use. A legacy TWAI driver deprecation warning remained; it was a warning, not a build failure.
+
+### Idle SD-writer change and rationale
+
+After flashing the new build, the dashboard showed idle internal-temperature readings around 41–45.7 °C, even with no active recording, no queued writes, and no pending ride CSVs. The persistent SD writer in `possible-hardware` was found to wake on a 250 ms queue timeout even when no ride file was open. In contrast, the earlier `develop` writer waited indefinitely for a request when idle.
+
+A targeted change was made in `firmware/esphome/components/sd_spi_card/sd_spi_card.cpp`:
+
+- When no append file is open, the writer now blocks on the queue with `portMAX_DELAY`.
+- When an append file is open during recording, it retains the existing 250 ms timed wake-up and periodic flush behavior.
+- Incoming requests wake the task immediately.
+- Queue depth, batching limit, task priority, stack size, SPI clock, CAN configuration, offload implementation, and receipt verification were not changed by this optimization.
+
+The purpose was to remove unnecessary idle task wake-ups while preserving the established in-recording flush cadence and writer behavior. This is a targeted scheduling optimization, not a proven root-cause fix for the temperature readings. The temperature improvement below is an observed correlation; ambient conditions, sensor variation, and framework differences were not isolated in a controlled thermal experiment.
+
+**Implementation commit:** `39c40fed090b02a7a9c033debe73e1f95f011b38` — `Sleep SD writer while idle`.
+
+### Test methodology
+
+All tests in this entry were run on the physical ESP32-S3 logger after flashing the ESPHome 2026.12.0 build containing the idle-writer change. Traffic was synthetic bench CAN at 500 kbps; no motorcycle was connected.
+
+For each ride:
+
+1. Confirm SD mounted and no prior ride CSV pending.
+2. Start recording using the logger's Remote Recording Toggle.
+3. Inject the selected synthetic CAN test traffic.
+4. Stop recording and allow the asynchronous SD writer to drain and finalize the CSV.
+5. Check the per-run snapshot: received frames, queued frames, queue high-water, successful write batches, failed batches, and dropped writes.
+6. Allow automatic Wi-Fi offload to upload the CSV.
+7. Confirm the server receipt, record count, and SHA-256 verification in the ESPHome log/dashboard.
+8. Confirm local CSV deletion occurs only after receipt verification.
+9. Record temperature and loop-time snapshots.
+
+Three repetitions were used at each frame-count tier (the project's “law of three” approach) before treating the tier as a regression sample. Queue high-water is reset/captured per recording by the firmware's per-run diagnostics. Lifetime successful-write counters are cumulative since boot; the per-run snapshot values are used for comparisons. A successful write-batch count is an operation/batch count, not a CAN-record count.
+
+The exact host-side traffic-generator command for the December 16 1K/10K runs was not retained in the supplied evidence, so it is intentionally not reconstructed here.
+
+### 1,000-frame smoke tests
+
+| Run | Frames received / queued | Queue high water | Successful write batches | Failed batches | Dropped writes | CAN errors | Receipt / deletion |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 1 | 1,000 / 1,000 | 7 | 992 | 0 | 0 | 0 | Verified / confirmed |
+| 2 | 1,000 / 1,000 | 1 | 1,000 | 0 | 0 | 0 | Verified / confirmed |
+| 3 | 1,000 / 1,000 | 5 | 996 | 0 | 0 | 0 | Verified / confirmed |
+| **Average** | **1,000 per run** | **4.33** | **996** | **0** | **0** | **0** | **3 of 3 passed** |
+
+All three smoke-test rides completed the receipt-gated deletion workflow. The final screenshot in the sequence showed 43.7 °C and a 77 ms loop-time snapshot; earlier readings varied during warm-up and subsequent testing.
+
+### 10,000-frame regression tests
+
+| Run | Frames received / queued | Queue high water | Successful write batches | Failed batches | Dropped writes | CAN errors | Temperature |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10,000 / 10,000 | 7 | 9,967 | 0 | 0 | 0 | 39.7 °C |
+| 2 | 10,000 / 10,000 | 7 | 9,962 | 0 | 0 | 0 | 37.7 °C |
+| 3 | 10,000 / 10,000 | 9 | 9,963 | 0 | 0 | 0 | 37.7 °C |
+| **Average** | **10,000 per run** | **7.67** | **9,964** | **0** | **0** | **0** | **38.37 °C** |
+
+All three 10K CSVs were finalized, uploaded, receipt-verified for exactly 10,000 records, and deleted locally after verification.
+
+Server ride identifiers / SHA-256 values:
+
+- Run 1: `r7-94a261505ca20adca02af4872bbe484f878ccceb6967fa346ac8f6dce18c28d7`
+- Run 2: `r7-d6ef4cfa0e6393f9852089a1ba6a956c4b31663b8f22e94b96245a5941f4e9e4`
+- Run 3: `r7-c48e63250d71ca30a4476a8ad0c953dd96987b794cd937664e9f609be2651dfb`
+
+Additional observations from the supplied device screenshots/logs:
+
+- SHA-256 processing times were 276 ms, 282 ms, and 288 ms.
+- HTTP response/header elapsed values were 1,496 ms, 1,476 ms, and 1,626 ms, respectively. These are the logged phase values and should not be treated as a separately instrumented end-to-end wall-clock benchmark.
+- Loop-time snapshots were 75 ms, 54 ms, and 60 ms.
+- Temperature fell from an initial observed peak of 45.7 °C to 39.7 °C on Run 1 and 37.7 °C on Runs 2 and 3.
+- One ESPHome API log read warning (`CONNECTION_CLOSED errno=128`) occurred during the test sequence. Recording, server ingestion, receipt verification, and local deletion completed successfully; no CAN or SD write failure accompanied the warning.
+
+### Findings and interpretation
+
+1. **Build compatibility restored:** the ESPHome 2026.12.0 / ESP-IDF 6.1.1 firmware compiled after migrating cJSON receipt parsing to ArduinoJson, migrating SHA-256 to PSA Crypto, and synchronizing the local Builder YAML with the repository configuration.
+2. **The new idle behavior passed its initial regression sample:** all 3 × 1K and 3 × 10K rides received and queued the full requested frame count, with zero CAN errors, zero SD dropped writes, and zero failed SD write batches.
+3. **Queue behavior is acceptable but not identical to the earlier best runs:** the 10K queue high-water average was 7.67 (individual values 7, 7, 9). This is within the previously observed 5–7 neighborhood, though the average is slightly above it. The 1K average was 4.33.
+4. **Thermal readings improved during the session:** the reported internal sensor reading decreased from 45.7 °C to 37.7 °C while the logger was being exercised. This is encouraging but not proof that the idle-writer change caused the reduction. No controlled ambient-temperature or sensor-calibration comparison was performed.
+5. **Recording and offload behavior remained intact:** all six files were finalized, uploaded, receipt-verified, and deleted only after verification.
+6. **No endurance conclusion beyond 10K is claimed for this new build yet.** The prior 100K/200K/500K/1M results belong to the previously tested firmware lineage and remain valuable historical evidence, but the ESPHome 2026.12.0 build still needs staged regression testing before those results can be attributed to it.
+7. **Synthetic bench scope only:** these tests do not decode live Yamaha R7 traffic or establish connector pinout, electrical compatibility, motorcycle transient tolerance, vibration resistance, enclosure thermal behavior, or road readiness.
+
+### Next validation
+
+- [ ] Repeat the staged test at 50K, preferably three runs, recording queue high-water and temperature for each.
+- [ ] If 50K is clean, proceed to 100K and then larger endurance runs.
+- [ ] Keep the current firmware/source unchanged during each three-run sample.
+- [ ] Investigate the ESPHome API `CONNECTION_CLOSED` warning separately if it recurs or affects log availability; it did not interrupt the observed recording/offload path in this series.
+- [ ] Compare temperature only under reasonably similar ambient and enclosure conditions before attributing the change to firmware.
+- [ ] After synthetic regression is complete, resume controlled receive-only live-bike CAN capture only after connector pinout and electrical levels are independently verified.
