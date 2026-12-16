@@ -236,7 +236,12 @@ bool SDSPICard::flush_append_file_(bool close_file) {
 void SDSPICard::service_queue_() {
   SDWriteRequest req;
   for (;;) {
-    if (xQueueReceive(this->queue_, &req, pdMS_TO_TICKS(250)) != pdTRUE) {
+    // Sleep indefinitely when no ride file is open. Once recording opens an
+    // append handle, wake periodically so buffered data is flushed at the
+    // existing 250 ms cadence. Incoming requests always wake the task early.
+    const TickType_t wait_ticks =
+        this->append_handle_ != nullptr ? pdMS_TO_TICKS(250) : portMAX_DELAY;
+    if (xQueueReceive(this->queue_, &req, wait_ticks) != pdTRUE) {
       if (this->lock_(0)) {
         if (this->append_handle_ != nullptr && !this->flush_append_file_(false)) {
           this->failed_writes_++;
