@@ -25,6 +25,7 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     sd = await cg.get_variable(config[CONF_SD_ID])
+    cg.add_library("bblanchon/arduinojson", "7.4.3")
     cg.add(var.set_sd(sd))
     cg.add(var.set_url_base(config[CONF_URL_BASE]))
     cg.add(var.set_token(config[CONF_TOKEN]))
