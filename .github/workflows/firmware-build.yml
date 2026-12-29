@@ -1,0 +1,59 @@
+name: ESPHome firmware build
+
+on:
+  push:
+    branches:
+      - twai-driver-migration
+  pull_request:
+    branches:
+      - main
+      - possible-hardware
+      - twai-driver-migration
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: ESPHome 2026.12.3 / ESP-IDF 6.1.1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install ESPHome
+        run: python -m pip install "esphome==2026.12.3"
+
+      - name: Create compile-only secrets
+        working-directory: firmware/esphome
+        run: |
+          cat > secrets.yaml <<'EOF'
+          data_logger__api_key: "00000000000000000000000000000000"
+          r7_telemetry_api_token: "compile-only-placeholder"
+          wifi_ssid: "compile-only"
+          wifi_password: "compile-only-placeholder"
+          web_server_user: "compile-only"
+          web_server_pass: "compile-only-placeholder"
+          EOF
+
+      - name: Compile data logger
+        working-directory: firmware/esphome
+        run: esphome compile data-logger.yaml
+
+      - name: Upload firmware and build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: esphome-build-${{ github.sha }}
+          path: |
+            firmware/esphome/.esphome/build/data-logger/.pioenvs/data-logger/firmware.bin
+            firmware/esphome/.esphome/build/data-logger/.pioenvs/data-logger/firmware.elf
+          if-no-files-found: warn
+          retention-days: 14
