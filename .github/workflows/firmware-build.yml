@@ -34,7 +34,7 @@ jobs:
         working-directory: firmware/esphome
         run: |
           cat > secrets.yaml <<'EOF'
-          data_logger__api_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          data_logger__api_key: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
           r7_telemetry_api_token: "compile-only-placeholder"
           wifi_ssid: "compile-only"
           wifi_password: "compile-only-placeholder"
