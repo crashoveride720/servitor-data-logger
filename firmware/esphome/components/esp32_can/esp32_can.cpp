@@ -125,7 +125,6 @@ bool ESP32Can::on_rx_done_(twai_node_handle_t node, const twai_rx_done_event_dat
 
   BaseType_t higher_priority_task_woken = pdFALSE;
   if (xQueueSendFromISR(self->rx_queue_, &frame, &higher_priority_task_woken) != pdTRUE) {
-    self->rx_queue_full_ = true;
     __atomic_fetch_or(&self->pending_events_, EVENT_RX_QUEUE_FULL, __ATOMIC_RELAXED);
   }
   return higher_priority_task_woken == pdTRUE;
@@ -134,7 +133,7 @@ bool ESP32Can::on_rx_done_(twai_node_handle_t node, const twai_rx_done_event_dat
 bool ESP32Can::on_state_change_(twai_node_handle_t, const twai_state_change_event_data_t *edata, void *user_ctx) {
   auto *self = static_cast<ESP32Can *>(user_ctx);
   if (edata->new_sta == TWAI_ERROR_BUS_OFF) {
-    self->recovery_pending_ = true;
+    __atomic_store_n(&self->recovery_pending_, true, __ATOMIC_RELEASE);
     __atomic_fetch_or(&self->pending_events_, EVENT_BUS_OFF, __ATOMIC_RELAXED);
   } else if (edata->new_sta == TWAI_ERROR_PASSIVE) {
     __atomic_fetch_or(&self->pending_events_, EVENT_PASSIVE, __ATOMIC_RELAXED);
@@ -160,19 +159,19 @@ canbus::CanEventFlags ESP32Can::get_events() {
   if (events & EVENT_BUS_OFF) result = static_cast<canbus::CanEventFlags>(result | canbus::CAN_EVENT_BUS_OFF);
   if (events & EVENT_RX_QUEUE_FULL) result = static_cast<canbus::CanEventFlags>(result | canbus::CAN_EVENT_RX_QUEUE_FULL);
 
-  if (this->recovery_pending_) {
+  if (__atomic_load_n(&this->recovery_pending_, __ATOMIC_ACQUIRE)) {
     this->handle_bus_off_recovery_();
   }
   return result;
 }
 
 void ESP32Can::handle_bus_off_recovery_() {
-  if (!this->recovery_pending_ || this->twai_handle_ == nullptr) {
+  if (!__atomic_load_n(&this->recovery_pending_, __ATOMIC_ACQUIRE) || this->twai_handle_ == nullptr) {
     return;
   }
   const esp_err_t err = twai_node_recover(this->twai_handle_);
   if (err == ESP_OK) {
-    this->recovery_pending_ = false;
+    __atomic_store_n(&this->recovery_pending_, false, __ATOMIC_RELEASE);
     this->status_clear_error();
   } else if (err != ESP_ERR_INVALID_STATE) {
     this->status_set_error(LOG_STR("Recovery after bus off failed"));
