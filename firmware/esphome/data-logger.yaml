@@ -45,9 +45,9 @@ external_components:
   - source:
       type: git
       url: https://github.com/crashoveride720/servitor-data-logger.git
-      ref: possible-hardware
+      ref: twai-driver-migration
       path: firmware/esphome/components
-    components: [sd_spi_card, r7_offload]
+    components: [sd_spi_card, r7_offload, esp32_can]
     refresh: 0s
 
 r7_offload:
