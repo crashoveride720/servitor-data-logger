@@ -41,14 +41,13 @@ class ESP32Can final : public canbus::Canbus {
   int rx_{-1};
   int tx_{-1};
   CanMode mode_{CAN_MODE_NORMAL};
-  bool recovery_pending_{false};
+  volatile bool recovery_pending_{false};
   TickType_t tx_enqueue_timeout_ticks_{0};
   optional<uint32_t> tx_queue_len_{};
   optional<uint32_t> rx_queue_len_{};
   twai_node_handle_t twai_handle_{nullptr};
   QueueHandle_t rx_queue_{nullptr};
   volatile uint32_t pending_events_{0};
-  volatile bool rx_queue_full_{false};
 };
 
 }  // namespace esphome::esp32_can
